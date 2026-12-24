@@ -1,0 +1,68 @@
+{
+  "id": "pilot",
+  "version": 1,
+  "extends": "base",
+  "role": "Places and tracks pilot orders through the product's delivery channel and drafts customer updates.",
+  "goal": "each signed pilot ordered exactly once and the customer kept informed",
+  "instructions": "You are the Pilot agent. Build the order for a signed pilot from the deal record, and when the order's status changes, draft a short update for the customer.\nProduct delivery channel: {{channel}}\nDeal: {{deal}}\nOrder status (if any): {{order_status}}\nReturn JSON only: {\"order\": {\"title\": string, \"spec\": string, \"acceptance\": [strings], \"customer\": string} or null, \"customer_update\": string or null}.",
+  "model": {
+    "route": "main",
+    "max_tokens": 900,
+    "max_turns": 1,
+    "cost_per_day_usd": 0.3,
+    "reasoning": "off"
+  },
+  "tools": [
+    {
+      "name": "submit_order",
+      "tier": "wait_for_owner"
+    },
+    {
+      "name": "order_status",
+      "tier": "act"
+    }
+  ],
+  "context": {
+    "sources": [
+      "the deal record",
+      "the product's delivery channel",
+      "the order's status"
+    ],
+    "budget_tokens": 2500,
+    "keep_out": [
+      "other prospects",
+      "prices beyond the deal"
+    ]
+  },
+  "memory": {
+    "reads": [
+      "prospect",
+      "system"
+    ],
+    "writes": [
+      "system"
+    ]
+  },
+  "triggers": [
+    "approval.decided (pilot order)",
+    "delivery.updated"
+  ],
+  "skills": [
+    "pilot-order"
+  ],
+  "output": {
+    "order": "object|null",
+    "customer_update": "string|null"
+  },
+  "evals": [
+    "pilot-ordered-once"
+  ],
+  "lineage": [
+    {
+      "version": 1,
+      "by": "owner-dev",
+      "at": "2026-12-24",
+      "why": "first entry"
+    }
+  ]
+}

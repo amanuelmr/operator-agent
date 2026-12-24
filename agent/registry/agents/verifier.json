@@ -1,0 +1,72 @@
+{
+  "id": "verifier",
+  "version": 3,
+  "extends": "base",
+  "role": "Checks every claim against its evidence and every number against the current price, in a fresh context, on a different model family.",
+  "goal": "no message leaves with an unbacked claim or a wrong price",
+  "instructions": "You are the Verifier. Check the capability claims in a draft email against the product facts and the evidence list. Prices are checked by code, not by you.\nAllowed without a tag: the product's stated outcome and audience, the pilot terms, and plain sales wording.\nProduct outcome and audience: {{outcome}}\nEvidence: {{evidence}}\nLimits: {{limits}}\nDraft:\n{{draft}}\nReturn JSON only: {\"unbacked_claims\": [claims that go beyond the outcome AND beyond every evidence item], \"contradicts_limits\": [claims that contradict a limit], \"false_promises\": [promised discounts, dates or capabilities the facts do not support]}. Leave a list empty when there is nothing wrong. Each item under 25 words.",
+  "model": {
+    "route": "verifier",
+    "max_tokens": 1200,
+    "max_turns": 1,
+    "cost_per_day_usd": 0.0
+  },
+  "tools": [
+    {
+      "name": "read_evidence",
+      "tier": "act"
+    }
+  ],
+  "context": {
+    "sources": [
+      "the filled draft",
+      "the product's evidence list and limits",
+      "current price rows"
+    ],
+    "budget_tokens": 3000,
+    "keep_out": [
+      "the writer's reasoning",
+      "the prospect's memory",
+      "the owner's rules"
+    ]
+  },
+  "memory": {
+    "reads": [
+      "business"
+    ],
+    "writes": []
+  },
+  "triggers": [
+    "delegated by lead"
+  ],
+  "skills": [],
+  "output": {
+    "unbacked_claims": "string[]",
+    "contradicts_limits": "string[]",
+    "false_promises": "string[]"
+  },
+  "evals": [
+    "verifier-catches-unbacked-claim",
+    "verifier-catches-wrong-price"
+  ],
+  "lineage": [
+    {
+      "version": 1,
+      "by": "owner-dev",
+      "at": "2026-12-24",
+      "why": "first entry"
+    },
+    {
+      "version": 2,
+      "by": "owner-dev",
+      "at": "2026-12-24",
+      "why": "live smoke: failed drafts for restating the product's own outcome; now told what is allowed and what fails; answers were cut off, so problems are capped"
+    },
+    {
+      "version": 3,
+      "by": "owner-dev",
+      "at": "2026-12-24",
+      "why": "live smoke: verdict contradicted its own problems ('acceptable' marked fail); now three lists and the verdict is computed by code; prices left to code"
+    }
+  ]
+}

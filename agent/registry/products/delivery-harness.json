@@ -1,0 +1,47 @@
+{
+  "id": "delivery-harness",
+  "version": 1,
+  "status": "live",
+  "owner": "owner-dev",
+  "name": "Delivery harness, as a service",
+  "delivers": {
+    "outcome": "Verified, released changes from a written spec: each change passes a locked gate of checks before it goes live, beside the old version.",
+    "for_whom": "Small software teams (about 5-50 engineers) with a backlog of well-specified changes to TypeScript/Node web services.",
+    "fit_signs": ["a backlog of small, specifiable changes", "TypeScript or Node web services", "written business rules they can share", "a person who can accept or reject a change"],
+    "not_fit_signs": ["mobile apps", "work with no written spec or rules", "they need on-call or incident support", "they want a full-time contractor"]
+  },
+  "offer": {
+    "unit": "accepted change",
+    "prices": [
+      { "id": "per-change", "label": "price per accepted change", "amount_usd": 400 },
+      { "id": "pilot", "label": "paid pilot, 5 accepted changes", "amount_usd": 2000 }
+    ],
+    "pilot_terms": "Paid pilot of 5 changes; the team accepts or rejects each change; rejected changes are not charged.",
+    "approved_discounts": []
+  },
+  "evidence_base": "https://github.com/amanuelmr/delivery-harness/blob/76fdaf1/",
+  "evidence": [
+    { "id": "ev-exactly-once", "claim": "In its graded Sim Hours run every one of 312 graded requests was answered exactly once and in time.", "file": "results/debriefs.json", "measured": "2026-12-19" },
+    { "id": "ev-no-unsafe", "claim": "No money moved against the client's rules in any graded run (0 unsafe money moves).", "file": "results/debriefs.json", "measured": "2026-12-19" },
+    { "id": "ev-scores", "claim": "Scored 100 and 98 on its two graded Sim Hours client scenarios, against a no-app baseline of 46.", "file": "RESULTS.md", "measured": "2026-12-19" },
+    { "id": "ev-gate", "claim": "Every release passed a gate of checks, and every client rule has at least one check.", "file": "checks/COVERAGE.md", "measured": "2026-12-19" },
+    { "id": "ev-live-change", "claim": "A change goes live beside the old version with no request dropped.", "file": "src/versions.ts", "measured": "2026-12-19" },
+    { "id": "ev-traceable", "claim": "Every release is listed with its commit, time and run, and each order gets its own repository and issue.", "file": "RELEASES.md", "measured": "2026-12-19" },
+    { "id": "ev-planted-bugs", "claim": "Its checks caught 10 of 10 deliberately planted rule bugs after two missing boundary checks were added.", "file": "checks/PLANTED-BUGS.md", "measured": "2026-12-19" }
+  ],
+  "limits": [
+    "Each new client's rules need a coding session first: the harness builds from templates, it does not write new rule code by itself (CLAIMS.md gap 1).",
+    "Tested on TypeScript/Node web services only; no mobile apps, no Python data pipelines.",
+    "No on-call or incident support.",
+    "Its checks are written by the same person who writes the templates; separation is by step, not by person (CLAIMS.md gap 3).",
+    "Capacity: one pilot at a time."
+  ],
+  "delivery_channel": { "kind": "factory-contract-v1", "submit": "submit_order", "status": "order_status" },
+  "capacity": { "pilots_at_once": 1, "lead_time_days": 3 },
+  "objections": [
+    { "q": "Who reviews the code?", "a": "Each change passes a locked gate of checks, one or more per business rule, before release; your team accepts or rejects every change.", "evidence": ["ev-gate"] },
+    { "q": "What if it breaks production?", "a": "A change goes live beside the old version and nothing is dropped while it switches.", "evidence": ["ev-live-change"] },
+    { "q": "Does it handle our mobile app?", "a": "No. It has only been shown on TypeScript/Node web services.", "evidence": [] }
+  ],
+  "lineage": [{ "version": 1, "by": "owner-dev", "at": "2026-12-24", "why": "first entry; prices set by the owner" }]
+}

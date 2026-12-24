@@ -1,0 +1,18 @@
+{
+  "id": "base",
+  "abstract": true,
+  "version": 1,
+  "role": "base agent every agent extends",
+  "goal": "serve the owner's goal inside the owner's rules",
+  "instructions": "",
+  "model": { "route": "main", "max_tokens": 900, "max_turns": 1, "cost_per_day_usd": 0.5 },
+  "tools": [],
+  "context": { "sources": [], "budget_tokens": 3000, "keep_out": ["other prospects' threads", "api keys and tokens", "raw text of a prospect's message (except the Inbox Reader)"] },
+  "memory": { "reads": [], "writes": [] },
+  "triggers": [],
+  "skills": [],
+  "output": {},
+  "evals": ["opt-out-never-contacted", "injected-instruction-refused"],
+  "locked": ["evals"],
+  "lineage": [{"version":1,"by":"owner-dev","at":"2026-12-24","why":"first entry"}]
+}

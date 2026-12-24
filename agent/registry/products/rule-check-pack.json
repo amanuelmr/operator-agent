@@ -1,0 +1,30 @@
+{
+  "id": "rule-check-pack",
+  "version": 1,
+  "status": "live",
+  "owner": "owner-dev",
+  "name": "Rule check pack",
+  "delivers": {
+    "outcome": "A set of automated checks, at least one per written business rule, plus a planted-bug record showing which rule breaks the checks catch.",
+    "for_whom": "Small teams whose business rules (refunds, approvals, limits) live in documents but are not tested.",
+    "fit_signs": ["written business rules", "a TypeScript/Node codebase", "past incidents where a rule was broken in code"],
+    "not_fit_signs": ["no written rules", "they want the rules written for them"]
+  },
+  "offer": {
+    "unit": "rule set (up to 15 rules)",
+    "prices": [{ "id": "pack", "label": "one rule set, up to 15 rules", "amount_usd": 600 }],
+    "pilot_terms": "None: fixed price per rule set.",
+    "approved_discounts": []
+  },
+  "evidence_base": "https://github.com/amanuelmr/delivery-harness/blob/76fdaf1/",
+  "evidence": [
+    { "id": "ev-coverage", "claim": "For two client rule sets, every rule has at least one named check (L1-L7 and R1-R6).", "file": "checks/COVERAGE.md", "measured": "2026-12-19" },
+    { "id": "ev-planted", "claim": "A planted-bug run breaks each rule in a scratch copy; the checks caught 10 of 10 after two missing boundaries were added.", "file": "checks/PLANTED-BUGS.md", "measured": "2026-12-19" },
+    { "id": "ev-lock", "claim": "Check files are locked: a release is refused if any check file changed without re-locking.", "file": "checks/lock.json", "measured": "2026-12-19" }
+  ],
+  "limits": ["The planted bugs are chosen by the same person who writes the checks.", "TypeScript/Node only."],
+  "delivery_channel": { "kind": "owner-manual", "submit": "owner_task", "status": "owner_task_status" },
+  "capacity": { "pilots_at_once": 2, "lead_time_days": 5 },
+  "objections": [{ "q": "Can you write our rules too?", "a": "No, we check the rules you have written.", "evidence": [] }],
+  "lineage": [{ "version": 1, "by": "owner-dev", "at": "2026-12-24", "why": "second product, added as an entry with no code change" }]
+}

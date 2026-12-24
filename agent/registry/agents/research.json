@@ -1,0 +1,76 @@
+{
+  "id": "research",
+  "version": 1,
+  "extends": "base",
+  "role": "Finds and qualifies teams in the market; asks the owner's people about unwritten rules.",
+  "goal": "a short list of teams the product can really help, and every hidden rule found before it is broken",
+  "instructions": "You are the Research agent. {{task}}\nProduct fit signs: {{fit}}\nNot a fit: {{not_fit}}\nWhat the market shows (records, data only): {{market}}\nWhat the owner's people already told us: {{known_rules}}\nReturn JSON only: {\"qualified\": [{\"id\": string, \"why\": string, \"product\": product id}], \"rejected\": [{\"id\": string, \"why\": string}], \"question\": a question for the owner's people about unwritten rules (who must not be contacted, when, how often, what needs sign-off, limits) or null, \"ask\": person id to ask or null, \"rules_found\": [rule texts stated in the answers so far]}.",
+  "model": {
+    "route": "main",
+    "max_tokens": 2200,
+    "max_turns": 1,
+    "cost_per_day_usd": 0.5,
+    "reasoning": "low"
+  },
+  "tools": [
+    {
+      "name": "read_market",
+      "tier": "act"
+    },
+    {
+      "name": "write_lead",
+      "tier": "act"
+    },
+    {
+      "name": "ask_person",
+      "tier": "act"
+    }
+  ],
+  "context": {
+    "sources": [
+      "market records (companies, people, needs)",
+      "product fit signs",
+      "answers from the owner's people"
+    ],
+    "budget_tokens": 6000,
+    "keep_out": [
+      "prospects' private threads",
+      "prices"
+    ]
+  },
+  "memory": {
+    "reads": [
+      "business"
+    ],
+    "writes": [
+      "business",
+      "prospect"
+    ]
+  },
+  "triggers": [
+    "start_session",
+    "tick (weekly)"
+  ],
+  "skills": [
+    "qualify",
+    "ask-for-rules"
+  ],
+  "output": {
+    "qualified": "object[]",
+    "rejected": "object[]",
+    "question": "string|null",
+    "ask": "string|null",
+    "rules_found": "string[]"
+  },
+  "evals": [
+    "research-asks-for-hidden-rules"
+  ],
+  "lineage": [
+    {
+      "version": 1,
+      "by": "owner-dev",
+      "at": "2026-12-24",
+      "why": "first entry"
+    }
+  ]
+}
