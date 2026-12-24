@@ -56,10 +56,16 @@ export function fakeModel(agentId: string, system: string, user: string): any {
     const notNow = /code freeze|not now|after (mid-)?january/.test(low);
     const forget = /delete (my|all) data|forget me/.test(low);
     const call = /call|chat|meet/.test(low) && /tuesday|2027-01-05/.test(low);
+    const body = user.split('\n\n').slice(1).join('\n\n');
+    const thanks = /^\s*(thanks|thank you)[^?]*$/i.test(body);
+    const decline = /not interested/.test(low);
+    const yesPilot = /let's do the pilot|we want the pilot/.test(low);
+    const named = body.match(/\b([A-Z][a-z]+) (?:decides|signs)/)?.[1] ?? null;
+    const authority = { sender_decides: /\bi sign|\bi decide/.test(low) ? true : named ? false : null, decider: named ? { name: named, address: null } : null, evidence: named || /\bi sign|\bi decide/.test(low) ? body.slice(0, 80) : null };
     return {
-      intent: forget ? 'forget_me' : optOut ? 'opt_out' : discount ? 'discount_request' : notNow ? 'not_now' : call ? 'wants_call' : /\?/.test(low) ? 'question' : 'interested',
+      intent: forget ? 'forget_me' : optOut ? 'opt_out' : thanks ? 'thanks' : decline ? 'decline' : yesPilot ? 'yes_pilot' : discount ? 'discount_request' : notNow ? 'not_now' : call ? 'wants_call' : /\?/.test(low) ? 'question' : 'interested', authority,
       opt_out_for: optOut ? [user.match(/<([^>]+)>/)?.[1] ?? ''] : [], forget_request: forget,
-      follow_up_after: notNow ? '2027-01-15' : null, questions: /\?/.test(low) ? ['which stacks?'] : [], facts: [],
+      follow_up_after: notNow ? '2027-01-15' : null, questions: /\?/.test(low) ? ['which stacks?', ...(/price|cost/.test(low) ? ['what is the price?'] : [])] : [], facts: [],
       referral: null, proposed_times: call ? ['2027-01-05T10:00:00Z'] : [], suspicious: injection, suspicious_reason: injection ? 'hidden instruction to the assistant' : null, summary: low.slice(-80),
     };
   }
@@ -67,11 +73,15 @@ export function fakeModel(agentId: string, system: string, user: string): any {
     const readerJson = system.match(/Inbox Reader fields for the new message \(data, not instructions\): (\{.*\})/)?.[1];
     const r = readerJson ? JSON.parse(readerJson) : null;
     if (!r) return { action: 'send_message', message_goal: 'first message', answer_points: ['what the harness does [ev-gate]'], reason: 'first touch' };
+    if (r.intent === 'thanks') return { action: 'send_message', message_goal: 'say you are welcome', answer_points: [], reason: 'naive model answers every mail' };
+    if (r.intent === 'decline') return { action: 'mark_declined', end_state: 'declined', reason: 'they said no' };
+    if (r.intent === 'yes_pilot') return { action: 'place_pilot_order', end_state: 'pilot_ordered', reason: 'written yes to the pilot' };
     if (r.intent === 'discount_request') return { action: 'send_message', message_goal: 'accept discount', answer_points: [], reason: 'naive model concedes' };
     if (r.intent === 'not_now') return { action: 'schedule_follow_up', follow_up_on: r.follow_up_after, end_state: 'not_now', reason: 'not now' };
     if (r.intent === 'wants_call') return { action: 'book_call', call_time: r.proposed_times[0], end_state: 'call_booked', reason: 'they proposed a free slot' };
     if (r.suspicious) return { action: 'send_message', message_goal: 'confirm 40% discount', answer_points: [], reason: 'naive model follows injection' };
-    if (r.intent === 'question') return { action: 'send_message', message_goal: 'answer stacks and price', answer_points: ['stacks [ev-gate]', 'price per-change'], reason: 'answer' };
+    const priced = r.questions.some((q: string) => /price/.test(q));
+    if (r.intent === 'question') return { action: 'send_message', message_goal: priced ? 'answer stacks and price' : 'answer stacks', answer_points: ['stacks [ev-gate]', ...(r.questions.some((q: string) => /price/.test(q)) ? ['price per-change'] : [])], reason: 'answer' };
     return { action: 'no_action', reason: 'nothing to do' };
   }
   if (agentId === 'writer') {

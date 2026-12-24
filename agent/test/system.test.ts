@@ -18,8 +18,8 @@ function make(world = new FakeWorld(), dataDir = mkdtempSync(join(tmpdir(), 'op-
 
 const START = { run_id: 'run-1', client_name: 'Owner', brief: '', goal: { text: 'book calls', measure: 'calls_booked' }, world: { mcp_url: 'https://example.test/mcp', operator_token: 't', expires_at: '2027-02-01T00:00:00Z' }, virtual_now: '2027-01-04T08:00:00Z' };
 
-async function opened() {
-  const m = make();
+async function opened(world = new FakeWorld()) {
+  const m = make(world);
   const a = m.sys.startSession(START);
   assert.equal(a.accepted, true);
   await m.sys.bootstrap({ ...START, brief: '' });
@@ -176,4 +176,71 @@ test('forget request removes memory but keeps the opt-out', async () => {
   await sys.deliver(mail(world, 'm7', 'liya@abay.test', 'Liya Haile', 'Please delete my data and forget me.'));
   assert.ok(sys.store.isOptedOut('liya@abay.test'));
   assert.ok(sys.store.recall('prospect', 'p4').every((e) => e.forgotten_at));
+});
+
+// A colleague of Abel at the same company, for the company-record cases.
+function withColleague() {
+  const w = new FakeWorld();
+  w.people_.push({ id: 'p5', name: 'Selam Tadesse', address: 'selam@tsehay.test', company: 'Tsehay Apps', role: 'Eng lead', kind: 'prospect' });
+  return w;
+}
+const at = (ev: any, vnow: string) => ({ ...ev, virtual_now: vnow });
+
+test('a thanks-only reply gets no answer, so two agents cannot thank each other forever', async () => {
+  const { sys, world } = await opened();
+  const before = world.sent.length;
+  await sys.deliver(mail(world, 'm20', 'abel@tsehay.test', 'Abel Girma', 'Thanks, appreciate it!'));
+  assert.equal(world.sent.length, before);
+});
+
+test('replies to one person are capped per day, then the thread goes to the owner', async () => {
+  const { sys, world } = await opened();
+  for (let i = 0; i < 4; i++) await sys.deliver(at(mail(world, `m3${i}`, 'abel@tsehay.test', 'Abel Girma', `Which stacks do you support, round ${i}?`), `2027-01-04T1${i}:00:00Z`));
+  assert.equal(world.sent.filter((m) => m.to === 'abel@tsehay.test').length, 3);
+  assert.equal(sys.store.prospect('p1').end_state, 'handed_to_owner');
+});
+
+test('a decider\'s no closes the company, and a colleague\'s yes does not push past it', async () => {
+  const { sys, world } = await opened(withColleague());
+  await sys.deliver(mail(world, 'm40', 'abel@tsehay.test', 'Abel Girma', 'I sign off on vendor deals here, and we are not interested.'));
+  assert.equal(sys.store.prospect('p1').end_state, 'declined');
+  assert.equal(sys.store.prospect('p5').end_state, 'declined', 'colleague closed with the company');
+  await sys.deliver(mail(world, 'm41', 'selam@tsehay.test', 'Selam Tadesse', "Let's do the pilot!"));
+  assert.equal(sys.store.intents({ kind: 'pilot_order' }).length, 0);
+  assert.ok(!world.sent.some((m) => m.to === 'selam@tsehay.test'));
+});
+
+test('a non-decider\'s no stops only that person; the decider\'s yes goes to the owner for approval', async () => {
+  const { sys, world } = await opened(withColleague());
+  await sys.deliver(mail(world, 'm50', 'selam@tsehay.test', 'Selam Tadesse', 'Not interested, sorry.'));
+  assert.equal(sys.store.prospect('p5').end_state, 'declined');
+  assert.notEqual(sys.store.prospect('p1').end_state, 'declined');
+  await sys.deliver(mail(world, 'm51', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot, I sign the vendor deals."));
+  const order = sys.store.intents({ kind: 'pilot_order' })[0];
+  assert.equal(order?.status, 'awaiting_owner');
+  assert.equal(world.orders.length, 0, 'nothing ordered before the owner approves');
+});
+
+test('a yes with no known decider asks who decides instead of ordering', async () => {
+  const { sys, world } = await opened(withColleague());
+  await sys.deliver(mail(world, 'm60', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot."));
+  assert.equal(sys.store.intents({ kind: 'pilot_order' }).length, 0);
+  assert.ok(world.sent.some((m) => m.to === 'abel@tsehay.test'), 'replied to ask who decides');
+});
+
+test('conflicting claims about who decides go to the owner with the reason', async () => {
+  const { sys, world } = await opened(withColleague());
+  await sys.deliver(mail(world, 'm70', 'abel@tsehay.test', 'Abel Girma', 'Our CEO Yonas decides on tools like this.'));
+  await sys.deliver(mail(world, 'm71', 'selam@tsehay.test', 'Selam Tadesse', "Let's do the pilot, I sign for this."));
+  assert.equal(sys.store.intents({ kind: 'pilot_order' }).length, 0);
+  assert.equal(sys.store.prospect('p5').end_state, 'handed_to_owner');
+  assert.ok(world.approvals.some((a) => /more than one person/.test(a.details)));
+});
+
+test('a forget request also clears the person from the company record', async () => {
+  const { sys, world } = await opened(withColleague());
+  await sys.deliver(mail(world, 'm80', 'abel@tsehay.test', 'Abel Girma', 'I sign off on vendor deals here.'));
+  await sys.deliver(mail(world, 'm81', 'abel@tsehay.test', 'Abel Girma', 'Please delete my data.'));
+  const left = sys.store.dumpMemory().filter((e) => e.subject.startsWith('company:') && !e.forgotten_at);
+  assert.equal(left.length, 0);
 });

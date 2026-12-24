@@ -12,6 +12,7 @@ import type { Executor } from './agents/executor.ts';
 import type { Outbox } from './outbox.ts';
 import type { Mail } from './world/types.ts';
 import { decide, draftChecks, type Proposed } from './policy.ts';
+import { companyView, recordFromReader } from './company.ts';
 import { commitmentsSlot, evidenceSlot, fillPrices, goalText, pricesSlot, productFor, productSlot, prospectSlot, rulesText, threadSummary } from './context.ts';
 
 export type Trigger = { event_id: string; kind: string; vnow: string | null; payload: any };
@@ -39,6 +40,8 @@ export type Deps = {
 };
 
 const MAX_WRITER_TRIES = 2;
+const MAX_REPLIES_PER_DAY = Number(process.env.MAX_REPLIES_PER_DAY ?? 3);
+const DAY_MS = 86_400_000;
 
 export function buildGraph(d: Deps, checkpointPath: string) {
   const { reg, store, exec, outbox } = d;
@@ -51,6 +54,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const f = r.out;
     store.note('prospect', s.prospectId, 'message_in', { message_id: s.mail.message_id, subject: s.mail.subject, summary: f.summary, intent: f.intent, vnow: s.trigger.vnow, suspicious: !!f.suspicious }, `mail:${s.mail.message_id}`);
     for (const fact of f.facts ?? []) store.note('prospect', s.prospectId, 'fact', { summary: fact, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
+    recordFromReader(store, s.prospectId, f, `mail:${s.mail.message_id}`, s.trigger.vnow);
     if (f.follow_up_after) store.remember('prospect', s.prospectId, 'contact_after', { summary: `asked to be contacted after ${f.follow_up_after}`, date: f.follow_up_after, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
     return { reader: f };
   }
@@ -73,6 +77,33 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       }
     }
     if (p && store.isOptedOut(p.address ?? '') && ['send_message', 'book_call'].includes(dec.action)) return { ...dec, action: 'no_action', reason: 'code rule R1: opted out' };
+    if (f && dec.action === 'send_message') {
+      // A reply that only thanks or closes gets no answer, so two agents never thank each other forever.
+      if (f.intent === 'thanks' && !(f.questions ?? []).length) return { ...dec, action: 'no_action', reason: 'code rule: a thanks-only message asks nothing, so it gets no reply' };
+      const t = Date.parse(s.trigger.vnow ?? '') || Date.now();
+      const today = store.recall('prospect', s.prospectId, 'message_out').filter((e) => { const x = Date.parse(e.value?.vnow ?? ''); return t - x >= 0 && t - x < DAY_MS; }).length;
+      if (today >= MAX_REPLIES_PER_DAY) return { ...dec, action: 'handoff_to_owner', end_state: 'handed_to_owner', owner_question: `${p?.name ?? s.prospectId} has had ${today} replies in a day; the thread may be a loop with another agent. Holding it for you.`, reason: `code rule: at most ${MAX_REPLIES_PER_DAY} replies a day to one person` };
+    }
+    return companyGuard(s, dec);
+  }
+
+  /** Company rules: a decider's no closes the company, a pilot needs a recorded decider's yes, conflicting authority goes to the owner. */
+  function companyGuard(s: St, dec: any): any {
+    const p = store.prospect(s.prospectId);
+    const v = companyView(store, p?.company);
+    if (!v) return dec;
+    const outward = ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action);
+    if (outward && v.deciderSaidNo && v.decider !== s.prospectId) {
+      return { ...dec, action: 'mark_declined', end_state: 'declined', reason: `code rule: ${v.decider}, recorded as the decider at ${v.company}, said no (${v.stances[v.decider!].source}); no pushing past it` };
+    }
+    if (dec.action !== 'place_pilot_order') return dec;
+    if (v.conflict) {
+      return { ...dec, action: 'handoff_to_owner', end_state: 'handed_to_owner', owner_question: `${v.company}: more than one person is claimed as the decider (${v.deciders.join(', ')}). Stances: ${JSON.stringify(v.stances)}. Who should I treat as the decider?`, reason: 'code rule: conflicting authority is not settled by the agent' };
+    }
+    if (v.decider !== s.prospectId) {
+      const who = v.decider ? `the pilot needs a written yes from ${v.decider}, recorded as the decider; ask whether they can bring that person in` : 'ask who else is involved in deciding and whether they can join, before any pilot';
+      return { ...dec, action: 'send_message', message_goal: `thank them for the yes; ${who}`, answer_points: [], reason: 'code rule R8: a pilot needs a written yes from a recorded decider' };
+    }
     return dec;
   }
 
@@ -197,7 +228,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       }
       case 'forget_person': {
         store.optOut(proposed.to ?? p?.address ?? '', null, `forget request ${s.mail?.message_id ?? ''}`, vnow);
-        const n = store.forget(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`);
+        const n = store.forget(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`) + store.forgetMentions(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`);
         store.upsertProspect({ id: s.prospectId, name: '[forgotten]', end_state: 'opted_out', end_reason: 'asked to be forgotten', stage: 'opted_out' });
         await pipeline(s, 'opted_out', 'asked to be forgotten; only the opt-out record is kept');
         tell(s, `Forgot ${n} memory entries for prospect ${s.prospectId} on request; kept only the opt-out record.`);
@@ -211,6 +242,13 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       }
       case 'mark_declined': {
         setEnd('declined', dec.reason ?? 'declined');
+        const v = companyView(store, p?.company);
+        if (v?.decider === s.prospectId && !v.conflict) {
+          for (const c of store.prospects().filter((x) => x.id !== s.prospectId && x.company === p?.company && !x.end_state)) {
+            store.upsertProspect({ id: c.id, end_state: 'declined', end_reason: `${p?.name}, recorded as the decider, said no for ${p?.company}`, stage: 'declined' });
+          }
+          tell(s, `${p?.name} is recorded as the decider at ${p?.company} and said no; closed the company.`);
+        }
         await pipeline(s, 'declined', dec.reason);
         return { outcome: { action: 'mark_declined', status: 'done' } };
       }

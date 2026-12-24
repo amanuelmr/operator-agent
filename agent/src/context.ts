@@ -3,10 +3,11 @@
 //   rules       -> owner registry rules + store.liveRules() (rules the owner changed or the owner's people told us)
 //   offer/claims-> the product registry entry (evidence ids, limits)
 //   a prospect  -> store.recall('prospect', id) and the commitments made to them (system scope)
-// Agents never see another prospect's memory, and only the Inbox Reader sees raw message text.
+// Agents never see another prospect's memory (only the company record: who stands where, and who decides), and only the Inbox Reader sees raw message text.
 
 import type { Product, Registry } from './registry.ts';
 import type { Store } from './store.ts';
+import { companyText } from './company.ts';
 
 export function productFor(reg: Registry, store: Store, productId: string | null | undefined): Product {
   const extra = (store.get<Product[]>('session.products') ?? []);
@@ -55,7 +56,7 @@ export function prospectSlot(store: Store, prospectId: string, maxItems = 14): s
   const p = store.prospect(prospectId);
   const entries = store.recall('prospect', prospectId);
   const lines = entries.slice(-maxItems).map((e) => `[${e.key} @${(e.value?.vnow ?? e.at).slice(0, 16)} src:${e.source}] ${typeof e.value === 'string' ? e.value : JSON.stringify(e.value?.summary ?? e.value)}`);
-  return JSON.stringify({ id: prospectId, name: p?.name, company: p?.company, address: p?.address, stage: p?.stage, end_state: p?.end_state, follow_ups_sent: (p?.followups ?? []).length, next_contact_after: p?.next_at }) + '\n' + lines.join('\n');
+  return JSON.stringify({ id: prospectId, name: p?.name, company: p?.company, address: p?.address, stage: p?.stage, end_state: p?.end_state, follow_ups_sent: (p?.followups ?? []).length, next_contact_after: p?.next_at }) + '\n' + companyText(store, p?.company) + '\n' + lines.join('\n');
 }
 
 /** Commitments live in their own memory key, so compaction of the thread never drops them. */

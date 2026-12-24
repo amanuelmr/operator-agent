@@ -177,6 +177,11 @@ export function openStore(path: string) {
       const r = db.prepare("UPDATE memory SET forgotten_at = ?, value_json = '\"[forgotten]\"', source = source || ' | forgotten: ' || ? WHERE subject = ? AND forgotten_at IS NULL").run(now(), source, subject);
       return Number(r.changes);
     },
+    /** Forgets one person's entries in shared records (the company record), so R11 leaves nothing about them. */
+    forgetMentions(person: string, source: string): number {
+      const r = db.prepare("UPDATE memory SET forgotten_at = ?, value_json = '\"[forgotten]\"', source = source || ' | forgotten: ' || ? WHERE subject LIKE 'company:%' AND forgotten_at IS NULL AND (json_extract(value_json, '$.person') = ? OR json_extract(value_json, '$.decider') = ? OR json_extract(value_json, '$.said_by') = ?)").run(now(), source, person, person, person);
+      return Number(r.changes);
+    },
     memoryVersion(): number {
       return Number((db.prepare('SELECT COALESCE(MAX(id), 0) AS v FROM memory').get() as any).v);
     },
