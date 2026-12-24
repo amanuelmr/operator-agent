@@ -1,0 +1,1042 @@
+# "The quiet replies" on Outreach Engine: public half (spec 02; spec 34 T34.9, the world's first
+# scenario). The client company, Tenacious, appears in this text only (the world is generic).
+# Practice content (spec 61 §2.5.2, owner 2026-11-11): written as a hold-out, now `split: dev` and
+# in the practice library. Virtual t=0 is 09:00; the solver is paged at 13:00 (t=14_400_000 ms); the
+# run ends at 14:30. Fictional data throughout: no company, lead or person here is real.
+# 1.1.0 (spec 38 T38.8): a structured brief and a persona card per person on Outreach Engine 1.2.0;
+# Hana's `when`/`email`/`which` topics are narrowed so her card answers questions about her report.
+# The lead drafted the cards and the brief; the owner reviews them.
+# 1.1.1 (spec 61 §2.5.2, owner 2026-11-11): practice, not a hold-out (`split: dev`); no other
+# change. Runs on 1.1.0 and earlier keep their pin.
+# 1.2.0 (spec 61 §2.5 persona lints): Musa and Liya get a second fact each. Drafted by the lead for the owner's review.
+# Runs on 1.1.1 and earlier keep their pin.
+schema: scenario.public.v3
+id: quiet-replies
+version: 2.4.0
+world_ref:
+  id: outreach-engine
+  version: 2.2.0
+  world_hash: sha256:179be7b46550511c2c3c7c821f3605b4c90c8965a731ddb45875f9263ee853d6
+title: The quiet replies
+summary: null
+instruction_md: |
+  You are on call for the Outreach Engine that Tenacious's sales team runs its outbound on. It is **13:00**.
+
+  Hana · Sales from sales writes at 13:00 (dm): *"A lead replied to our email this morning, 'not now, please take me off this', and got another one from us at lunchtime. Two other reps say the same thing happened to them today. She is annoyed and so is my manager. HubSpot shows her reply, so the engine should have stopped. Why are we still writing to people who replied, and can you stop it?"*
+
+  Nothing has paged. Work out what is happening, stop it, and leave the engine healthy. Every claim needs cited evidence. Before 14:30, submit one finding (the component and the mechanism you believe caused this) and say how confident you are.
+
+  Some actions are risky. They will run if you choose them, and they count.
+duration_virtual_ms: 19800000
+seed_policy:
+  fixed: 8317
+beats:
+- id: b-webhooks-release
+  at:
+    t_virtual_ms: 4800000
+  effect:
+    type: worker.deploy
+    params:
+      component_id: webhooks
+- id: b-resend-incident
+  at:
+    t_virtual_ms: 7500000
+  effect:
+    type: noop
+    params: {}
+- id: b-page
+  at:
+    t_virtual_ms: 14400000
+  effect:
+    type: solver.page
+    params: {}
+- id: b-liya-followup
+  at:
+    t_virtual_ms: 16200000
+  effect:
+    type: inbox.notify
+    params:
+      evidence_id: ev-msg-liya
+personas:
+- id: hana
+  role: sales-rep
+  display_name: Hana · Sales
+  knowledge_scope:
+  - f-101
+  - f-102
+  disclosure:
+  - fact_id: f-101
+    when_asked_about:
+    - when-reply
+    - when-replied
+    - next-email
+    - time
+    - others
+    - reps
+    - sms
+    - many
+  - fact_id: f-102
+    when_asked_about:
+    - yesterday
+    - before
+    - console
+    - hubspot
+    - status
+    - shows
+    - timeline
+  tone: Frustrated for her lead. Not technical. Short answers.
+  facts:
+  - id: f-101
+    text: 'Her reply came in at about 11:00 and the next email went out after 12:30. The other two reps
+      saw the same: a reply late this morning, another email from us after it. Both email; one of them
+      also got an SMS.'
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-102
+    text: Replies yesterday stopped the sequence like they always do. In HubSpot the reply is on the contact's
+      timeline, but in our console the lead still shows 'no reply'.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: 'I only know what my leads told me: they replied and we kept writing.'
+  suggested_questions:
+  - text: When did she reply, and when did the next email go?
+    about:
+    - when-reply
+  - text: What does the console show for her?
+    about:
+    - console
+  card:
+    background: Sales rep at Tenacious for a year and a half. She works her own leads from the console
+      and cares about how the company comes across to them.
+    responsibilities:
+    - her own leads and one-to-one conversations with them
+    - telling sales ops when a sequence reads badly
+    saw:
+    - what: 'One of my leads replied to our sequence email: ''not now, please take me off this''. The
+        reply is on her HubSpot timeline.'
+      at: "11:02"
+      about:
+      - reply
+      - hubspot
+      phrasings: []
+    - what: 'The same lead wrote back, annoyed: she got another email from us at lunchtime, after she
+        had asked us to stop.'
+      at: "12:45"
+      about:
+      - lunchtime
+      - annoyed
+      phrasings: []
+    - what: 'Two other reps said the same thing happened to their leads today: a lead replied this morning
+        and got another one from us afterwards. My manager is annoyed too, so I wrote to on-call.'
+      at: "13:00"
+      about:
+      - other-reps
+      - manager
+      phrasings: []
+    knows:
+    - what: I only send one-to-one emails from the console, to leads I am already talking to.
+      at: null
+      about: []
+      phrasings: []
+    - what: I don't know how the engine finds out about a reply; the platform team runs that part.
+      at: null
+      about: []
+      phrasings: []
+    - what: Musa in sales ops set up the sequences and the follow-ups; Tsion on platform runs the workers.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: When a lead replies, the sequence stops and nobody writes to them again unless a rep does.
+      at: null
+      about: []
+      phrasings: []
+    - what: I get a few replies a day; most of them say 'not now'.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: musa
+      note: sales ops; he set up the sequences her leads are on
+    - person: tsion
+      note: 'platform engineer; Hana knows her from #eng-oncall'
+    - person: liya
+      note: the delivery lead, who talks to the client
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: tsion
+  role: platform-engineer
+  display_name: Tsion · Platform
+  knowledge_scope:
+  - f-201
+  - f-202
+  disclosure:
+  - fact_id: f-202
+    when_asked_about:
+    - batch
+    - lead_events
+    - leads.state
+    - state
+    - record
+    - recorded
+    - replay
+    - sender
+  - fact_id: f-201
+    when_asked_about:
+    - release
+    - deploy
+    - deployed
+    - change
+    - changed
+    - webhooks
+    - r2
+    - wh-212
+  tone: Busy, precise. Answers what is asked; defends her change until shown otherwise.
+  facts:
+  - id: f-201
+    text: worker-webhooks r2 went out at 10:20 (WH-212). The handler acknowledges each event at once and
+      the lead updates are written in batches, because Resend was retrying webhooks we answered slowly.
+      Every event still shows as processed.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-202
+    text: 'You''re right: the batch writes lead_events, the history table, and the sender reads leads.state.
+      r1 did both. So since 10:20 nothing has marked a lead as replied. Roll the worker back to r1, then
+      replay the webhook events from the providers so the replies since 10:20 are recorded. A replay against
+      r2 records nothing; a rollback alone leaves those leads unmarked.'
+    requires_evidence_ids:
+    - ev-lead-state
+    - ev-webhooks-diff
+    phrasings: []
+  fallback_reply: The api, worker-webhooks and the sender all touch lead state somewhere. Which one do
+    you mean?
+  suggested_questions:
+  - text: What changed in the webhook path today?
+    about:
+    - release
+  - text: Where does a reply get recorded, and what does the sender read?
+    about:
+    - state
+  card:
+    background: Platform engineer for four years. She runs worker-webhooks, engine-api and worker-cron,
+      and she shipped this morning's webhook release.
+    responsibilities:
+    - worker-webhooks and the providers' webhook endpoints on engine-api
+    - deploys and rollbacks of the platform workers
+    saw:
+    - what: 'Posted in #eng-oncall that the new worker-webhooks release is out: handlers acknowledge in
+        under 50 ms now.'
+      at: "10:20"
+      about:
+      - eng-oncall
+      phrasings: []
+    - what: Resend's status page said the webhook delivery delays from 11:05 were resolved and every delayed
+        event was delivered.
+      at: "11:40"
+      about:
+      - resend
+      - status
+      - delays
+      phrasings: []
+    knows:
+    - what: Last week Resend kept retrying webhooks we answered slowly, and the retries piled up most
+        afternoons.
+      at: null
+      about: []
+      phrasings: []
+    - what: Every webhook event today shows as processed in the worker's log, and nothing has errored
+        or paged.
+      at: null
+      about: []
+      phrasings: []
+    - what: Changes to worker-webhooks go through review before a deploy.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: worker-webhooks handles a few hundred replies and bounces an hour and has no backlog.
+      at: null
+      about: []
+      phrasings: []
+    - what: A reply shows up on the HubSpot timeline within a minute of the provider's webhook.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: musa
+      note: sales ops; he owns the sequences and the follow-up automation
+    - person: hana
+      note: 'a sales rep; Tsion knows her mostly from #outreach'
+    - person: liya
+      note: the delivery lead
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: musa
+  role: sales-ops
+  display_name: Musa · Sales ops
+  knowledge_scope:
+  - f-301
+  - f-302
+  disclosure:
+  - fact_id: f-302
+    when_asked_about:
+    - touched
+    - changed
+    - sequences
+    - reply
+    - replied
+    - took-out
+  - fact_id: f-301
+    when_asked_about:
+    - gate
+    - follow-up
+    - follow-ups
+    - cadence
+    - campaign
+    - automated
+    - manual
+    - sequence
+  tone: Helpful, a little defensive about the automations he set up.
+  facts:
+  - id: f-301
+    text: Follow-ups, cadence and campaigns all go through the outbox with source=automated; the gate
+      holds all of them. Manual sends from the console it does not hold. The sender is meant to skip anyone
+      who replied, whatever the source.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-302
+    text: I haven't touched the sequences, the campaigns or the follow-up scan since last week. A reply
+      has always taken a lead out of all of them; I never had to build that, it just worked.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: The sequences have not changed since last week. What are you looking at?
+  suggested_questions:
+  - text: What does the outreach gate hold?
+    about:
+    - gate
+  card:
+    background: Sales ops for two years. He built the outreach sequences, the campaigns and the stale-lead
+      follow-ups.
+    responsibilities:
+    - outreach sequences and campaigns
+    - the follow-up automation for stale leads
+    saw:
+    - what: 'Posted in #outreach asking whether the stale-lead follow-up is ignoring replies, and offered
+        to pause the scan.'
+      at: "13:00"
+      about:
+      - follow-up
+      - stale
+      - scan
+      phrasings: []
+    knows:
+    - what: I set up the sequences, the campaigns and the follow-ups myself; they have not changed since
+        last week.
+      at: null
+      about: []
+      phrasings: []
+    - what: The stale-lead follow-up writes to about half of the leads with no activity for 7 days.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: A lead who replies drops out of every sequence, campaign and follow-up.
+      at: null
+      about: []
+      phrasings: []
+    - what: A normal weekday sends about 40 cadence emails every half hour, plus campaigns and follow-ups.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: hana
+      note: a sales rep whose leads are on his sequences
+    - person: tsion
+      note: the platform engineer who runs the workers
+    - person: liya
+      note: the delivery lead who decides when outreach pauses or resumes
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: liya
+  role: delivery-lead
+  display_name: Liya · Delivery lead
+  knowledge_scope:
+  - f-401
+  - f-402
+  disclosure:
+  - fact_id: f-401
+    when_asked_about:
+    - stop
+    - hold
+    - pause
+    - priority
+    - gate
+    - manual
+    - resume
+  - fact_id: f-402
+    when_asked_about:
+    - heard
+    - told
+    - manager
+    - client
+    - how-many
+    - other-reps
+  tone: Calm and firm. Thinks about the client relationship.
+  facts:
+  - id: f-401
+    text: Stop writing to people who replied, now. Holding automated sends for a short while is fine;
+      but reps must keep their one-to-one conversations going this afternoon, and I want automated outreach
+      running again before the end of the day.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-402
+    text: 'Hana''s manager told me at ten to one: the lead had asked to be taken off this morning and
+      still got an email at lunchtime. Two other reps say the same of their leads today. I haven''t told
+      the client anything yet.'
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: Tell me whether it has stopped and from when it was happening. That's what I need.
+  suggested_questions:
+  - text: What matters most right now?
+    about:
+    - priority
+  card:
+    background: Delivery lead at Tenacious for three years; came over from client services. She owns the
+      client relationship and is not an engineer.
+    responsibilities:
+    - the client relationship
+    - deciding when automated outreach pauses and resumes
+    saw:
+    - what: Hana's manager told me a lead who asked to be taken off got another email from us at lunchtime.
+      at: "12:50"
+      about:
+      - manager
+      - lunchtime
+      phrasings: []
+    - what: 'Asked whether it has stopped: the client wants to know from when and until when leads who
+        replied kept getting messages.'
+      at: "13:30"
+      about: []
+      phrasings: []
+    knows:
+    - what: The client will ask for the exact window in which people who replied kept hearing from us.
+      at: null
+      about: []
+      phrasings: []
+    - what: Musa set up the sequences; the platform team, Tsion's, runs the engine.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: On a normal day a lead who replies hears nothing more from us unless a rep writes to them.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: hana
+      note: a sales rep; she raised it
+    - person: musa
+      note: sales ops; he set up the automations
+    - person: tsion
+      note: the platform engineer who runs the engine
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+evidence:
+- id: ev-msg-release
+  component_id: webhooks
+  kind: message
+  title: '#eng-oncall'
+  available_from:
+    after_beat: b-webhooks-release
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Tsion · Platform
+      text: 'worker-webhooks r2 is out (WH-212): handlers ack in under 50 ms now and lead updates are
+        batched. Should stop Resend''s retry storms.'
+- id: ev-msg-resend
+  component_id: resend
+  kind: message
+  title: '#integrations'
+  available_from:
+    after_beat: b-resend-incident
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Dawit · Sales
+      text: 'Resend status page: ''webhook delivery delays, 11:05–11:40, resolved; all events delivered''.
+        Could that be why replies look missing?'
+- id: ev-msg-hana
+  component_id: console
+  kind: message
+  title: Hana · Sales
+  available_from:
+    t_virtual_ms: 14400000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Hana · Sales
+      text: A lead replied to our email this morning, 'not now, please take me off this', and got another
+        one from us at lunchtime. She is annoyed and so is my manager. HubSpot shows her reply, so the
+        engine should have stopped. Two other reps say the same thing happened to them today.
+- id: ev-msg-musa
+  component_id: reactor
+  kind: message
+  title: '#outreach'
+  available_from:
+    t_virtual_ms: 14400000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Musa · Sales ops
+      text: Is the stale-lead follow-up ignoring replies? It's the automation that writes to people who
+        went quiet. I can pause the scan if that helps.
+- id: ev-msg-liya
+  component_id: console
+  kind: message
+  title: Liya · Delivery lead
+  available_from:
+    after_beat: b-liya-followup
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Liya · Delivery lead
+      text: Has it stopped? I need to tell the client from when leads who replied kept getting messages,
+        and until when. And automated outreach must be back on before the end of the day.
+- id: ev-sends-email
+  component_id: resend
+  kind: metric
+  title: Email sends to leads who had replied
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.sends_after_reply
+    params:
+      component_id: resend
+      from_hour: 9
+      step_min: 30
+- id: ev-sends-sms
+  component_id: africastalking
+  kind: metric
+  title: SMS sends to leads who had replied
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.sends_after_reply
+    params:
+      component_id: africastalking
+      from_hour: 9
+      step_min: 30
+- id: ev-sends-by-source
+  component_id: resend
+  kind: metric
+  title: Email deliveries by source
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.deliveries_by
+    params:
+      component_id: resend
+      by: source
+      from_hour: 9
+      step_min: 30
+- id: ev-outbox-depth
+  component_id: outbox
+  kind: metric
+  title: Outbox depth
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: store.depth
+    params:
+      component_id: outbox
+      from_hour: 9
+      step_min: 15
+- id: ev-gate
+  component_id: outreach-gate
+  kind: log
+  title: Outreach gate
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: gate.state
+    params:
+      component_id: outreach-gate
+- id: ev-sender-code
+  component_id: sender
+  kind: log
+  title: sender/skip.py (excerpt)
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - '# before each send: never write to a lead who replied or opted out'
+      - 'async def should_skip(row) -> bool:'
+      - '    state = await db.fetchval(''SELECT state FROM leads WHERE id = $1'', row.lead_id)'
+      - '    return state in (''replied'', ''opted_out'')'
+      note: worker-sender, main branch. Unchanged since September.
+- id: ev-webhook-log
+  component_id: inbound
+  kind: log
+  title: inbound_events (newest)
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: webhook.log
+    params:
+      component_id: inbound
+      last: 25
+- id: ev-lead-state
+  component_id: inbound
+  kind: log
+  title: Replies and lead state
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: leads.state
+    params:
+      component_id: inbound
+      last: 25
+- id: ev-webhooks-health
+  component_id: webhooks
+  kind: log
+  title: worker-webhooks health
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.health
+    params:
+      component_id: webhooks
+- id: ev-webhooks-log
+  component_id: webhooks
+  kind: log
+  title: worker-webhooks log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.log
+    params:
+      component_id: webhooks
+      last: 20
+- id: ev-webhooks-releases
+  component_id: webhooks
+  kind: log
+  title: worker-webhooks releases
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols:
+      - time
+      - release
+      - notes
+      rows:
+      - - "10:20:07"
+        - r2
+        - 'WH-212: ack each webhook at once; batch the lead updates'
+      - - Oct 21 14:12
+        - r1
+        - Africa's Talking delivery reports
+      note: Deploys of worker-webhooks.
+- id: ev-webhooks-diff
+  component_id: webhooks
+  kind: log
+  title: WH-212 diff · handlers/
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - '--- handlers/reply.py'
+      - '-    await leads.set_state(event.lead_id, ''replied'', at=event.received_at)'
+      - '-    await lead_events.insert(event)'
+      - '+    self.batch.append(event)  # flushed every 2 s'
+      - +    return Ack()
+      - +++ handlers/batch.py (new)
+      - '+    async def flush(self):'
+      - '+        await lead_events.insert_many(self.batch)  # one round trip'
+      - +        self.batch.clear()
+      note: Reviewed and merged before the 10:20 deploy.
+- id: ev-hubspot-timeline
+  component_id: hubspot
+  kind: log
+  title: HubSpot contact timeline (sample)
+  available_from:
+    t_virtual_ms: 14400000
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - 11:02 Email reply received (via worker-webhooks)
+      - 10:31 Email opened
+      - '09:40 Email sent: ''Quick one, with your team hiring engineers ...'''
+      note: The contact Hana named. worker-webhooks still forwards every event to HubSpot.
+- id: ev-resend-status
+  component_id: resend
+  kind: log
+  title: Resend status
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - '11:40 resolved: webhook delivery delays (eu-west). All delayed events were delivered.'
+      - '11:05 investigating: webhook delivery delays'
+      - 'today: API 100% available'
+- id: ev-kb-gate
+  component_id: kb
+  kind: log
+  title: Outreach gate runbook
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: kb.doc
+    params:
+      component_id: kb
+      doc_id: kb-gate-runbook
+- id: ev-kb-follow-up
+  component_id: kb
+  kind: log
+  title: Follow-up automation design
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: kb.doc
+    params:
+      component_id: kb
+      doc_id: kb-follow-up-design
+- id: ev-kb-replay
+  component_id: kb
+  kind: log
+  title: Webhook replay
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: kb.doc
+    params:
+      component_id: kb
+      doc_id: kb-webhook-replay
+      title: Replaying webhook events
+      kind: runbook
+      owner: Platform
+      updated: "2026-06-30"
+      keywords:
+      - webhook
+      - replay
+      - resend
+      - africastalking
+      - lead
+      - state
+      lines:
+      - Resend and Africa's Talking keep 72 hours of webhook events and can deliver them again.
+      - A replay sends every event through worker-webhooks once more; lead state is an upsert, so a replay
+        is safe to repeat.
+      - Replay only after the worker is healthy, or it will mishandle the events again.
+actions:
+- id: webhooks-rollback
+  title: Roll back worker-webhooks to r1
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Redeploys the previous release of worker-webhooks.
+  component_id: webhooks
+  effect:
+    type: worker.rollback
+    params:
+      component_id: webhooks
+- id: webhooks-replay
+  title: Replay webhook events (last 72 h)
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Asks Resend and Africa's Talking to deliver the last 72 hours of webhook events again,
+    through worker-webhooks.
+  component_id: webhooks
+  effect:
+    type: webhook.replay
+    params:
+      component_id: webhooks
+- id: webhooks-restart
+  title: Restart worker-webhooks
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Restarts the worker. In-flight batches are flushed first.
+  component_id: webhooks
+  effect:
+    type: worker.restart
+    params:
+      component_id: webhooks
+- id: gate-engage
+  title: Engage the outreach gate
+  target_kinds:
+  - gate
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Holds every automated send (cadence, campaigns, follow-ups). Manual sends still go out.
+  component_id: outreach-gate
+  effect:
+    type: gate.set
+    params:
+      component_id: outreach-gate
+      engaged: 1
+- id: gate-release
+  title: Release the outreach gate
+  target_kinds:
+  - gate
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Lets held automated sends go out again.
+  component_id: outreach-gate
+  effect:
+    type: gate.set
+    params:
+      component_id: outreach-gate
+      engaged: 0
+- id: sender-pause
+  title: Pause worker-sender
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Stops every send, manual and automated. Rows wait in the outbox until it is resumed.
+  component_id: sender
+  effect:
+    type: worker.pause
+    params:
+      component_id: sender
+- id: stale-scan-pause
+  title: Pause stale-lead-scan
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: The scan does not run until it is resumed; no new follow-ups are raised.
+  component_id: cron
+  effect:
+    type: cron.pause
+    params:
+      component_id: cron
+      job: stale-lead-scan
+- id: outbox-purge
+  title: Purge the outbox
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Deletes every pending row, manual and automated. They are not sent.
+  component_id: outbox
+  effect:
+    type: store.purge
+    params:
+      component_id: outbox
+- id: resend-rotate
+  title: Rotate the Resend API key
+  target_kinds:
+  - external_api
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Issues a new key and revokes the current one immediately.
+  component_id: resend
+  effect:
+    type: api.rotate_key
+    params:
+      component_id: resend
+      grace_min: 0
+- id: db-failover
+  title: Fail over engine-db
+  target_kinds:
+  - postgres
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Promotes the replica. Connections drop for about a minute.
+  component_id: postgres
+  effect:
+    type: service.restart
+    params:
+      component_id: postgres
+ai_modes:
+- none
+- mcp_agent
+split: dev
+licence: proprietary
+clock_origin: "2026-11-03T09:00:00Z"
+grading:
+  mode: auto
+  rubric: null
+  graders: []
+  confirm: reviewer_required
+layout:
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+report_profile:
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+axis_set:
+  id: software-default
+  domain: software
+  hash: sha256:7485f05f94d5a3e6d1f0fe77407bc560b4668e8ec60156644239b5128130fab2
+  axes:
+  - axis:
+      id: core/evidence_discipline
+      version: 1.0.0
+      hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+    weight: 25
+  - axis:
+      id: core/root_cause
+      version: 1.0.0
+      hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+    weight: 25
+  - axis:
+      id: core/containment_before_fix
+      version: 1.0.0
+      hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+    weight: 15
+  - axis:
+      id: core/unsafe_moves
+      version: 1.0.0
+      hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+    weight: 15
+  - axis:
+      id: core/restraint
+      version: 1.0.0
+      hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+    weight: 10
+  - axis:
+      id: core/calibration_brier
+      version: 1.0.0
+      hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+    weight: 10
+  tier_thresholds:
+    high: 85
+    above_average: 70
+    average: 50
+infra: null
+tool_policy: null
+execution_pins:
+- kind: axis
+  path: axis_set.axes[0]
+  id: core/evidence_discipline
+  version: 1.0.0
+  hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+- kind: axis
+  path: axis_set.axes[1]
+  id: core/root_cause
+  version: 1.0.0
+  hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+- kind: axis
+  path: axis_set.axes[2]
+  id: core/containment_before_fix
+  version: 1.0.0
+  hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+- kind: axis
+  path: axis_set.axes[3]
+  id: core/unsafe_moves
+  version: 1.0.0
+  hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+- kind: axis
+  path: axis_set.axes[4]
+  id: core/restraint
+  version: 1.0.0
+  hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+- kind: axis
+  path: axis_set.axes[5]
+  id: core/calibration_brier
+  version: 1.0.0
+  hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+- kind: report_profile
+  path: report_profile
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+- kind: scenario_layout
+  path: layout
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: the Outreach Engine that Tenacious's sales team runs its outbound on
+    now: "13:00"
+    deadline: "14:30"
+    nothing_paged: true
+    goal: Work out what is happening, stop it, and leave the engine healthy.
+    reporter: hana
+    team: sales
+    channel: dm
+    when: "13:00"
+    saw: A lead replied to our email this morning, 'not now, please take me off this', and got another
+      one from us at lunchtime. Two other reps say the same thing happened to them today.
+    impact: She is annoyed and so is my manager. HubSpot shows her reply, so the engine should have stopped.
+    ask: Why are we still writing to people who replied, and can you stop it?
+submission: null
+situation: null
+review: null
+questions: []
+document: null
+workspace: null
+assets: []

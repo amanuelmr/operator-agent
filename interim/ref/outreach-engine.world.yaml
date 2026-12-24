@@ -1,0 +1,1264 @@
+# Outreach Engine: B2B outbound sales automation (spec 34 T34.9; world v0.2 design agreed with the
+# owner 2026-11-01). Generic on purpose: the client company appears only in scenario text,
+# so the world serves other contexts. Fictional data: no company, lead or person here is real. The
+# simulation reads only the kind-specific params (component-kinds.md); stat, label and config are
+# display strings.
+#
+# Message flows (swan.sim.flow):
+# - tasks (one queue, typed by `task`): enrich → enricher → Crunchbase; draft → drafter (calls the
+#   LLM) → outbox; crm_sync → crm-sync → HubSpot.
+# - outbox: manual sends from the console (source manual) and automated cadence, follow-up and
+#   campaign rows (source automated), split by channel (email/sms); sender routes email → Resend,
+#   sms → Africa's Talking, and drops leads who replied or opted out once a webhook tells it.
+# - outreach-gate: the kill switch on the sender; engaged, it holds AUTOMATED sends only, so
+#   manual sends still go out (owner: the paused segment is all segments).
+# - Resend and Africa's Talking send replies and bounces back into `inbound`; webhooks processes
+#   them (lead state) and hands them to HubSpot.
+# - events: internal events (lead_stale from the stale-lead scan); reactor turns them into
+#   follow-up sends.
+# - cron: seven standing jobs at regular times (refreshes, cadence, scan, CRM sync, cleanup).
+# 1.2.0 (spec 38 T38.8): a component card on every component and normal-day views for the providers
+# (deliveries by campaign) (Learn the world). Display only: the simulation never reads them.
+schema: world.v3
+id: outreach-engine
+version: 2.2.0
+title: Outreach Engine
+domain:
+  id: software
+  version: 1.2.0
+  hash: sha256:246520f664faaf9df0463c8f28451aed8ef621440ec10497fe865cee4ba52a39
+components:
+- id: africastalking
+  title: Africa's Talking
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · SMS
+    stat: 5 req/s budget
+    card:
+      purpose: 'Africa''s Talking: the SMS provider. It delivers our texts and calls engine-api back with
+        delivery reports and replies.'
+      owner: Integrations
+      quirks:
+      - SMS replies come faster than email replies, often within 20 minutes.
+    normal_views:
+    - id: calls
+      title: Calls
+      generator: api.calls
+      params:
+        from_hour: 12
+        step_min: 30
+    - id: by-campaign
+      title: SMS deliveries by campaign
+      generator: api.deliveries_by
+      params:
+        by: campaign
+        from_hour: 12
+        step_min: 30
+    config:
+    - - Credential
+      - secrets://africastalking/api-key
+    - - Webhooks
+      - delivery reports, replies → /hooks/africastalking
+    inbound:
+      to: inbound
+      reply_bp: 700
+      reply_lag_min: 20
+      bounce_bp: 300
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 5
+    row: 2
+- id: api
+  title: engine-api
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/service@1
+  props:
+    team: platform
+    label: SERVICE
+    stat: p99 180 ms
+    card:
+      purpose: 'engine-api: the HTTP API behind the console, and the endpoint the email and SMS providers
+        call back with deliveries, replies and bounces.'
+      owner: Platform
+      quirks:
+      - Provider callbacks arrive in bursts after a large send; p99 latency rises for a few minutes and
+        settles.
+    config:
+    - - Language
+      - Python · FastAPI
+    - - Replicas
+      - "2"
+    - - Webhooks
+      - /hooks/resend, /hooks/africastalking, /hooks/calcom
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 0
+- id: audit
+  title: audit log
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/audit_log@1
+  props:
+    team: platform
+    label: AUDIT LOG
+    stat: append-only
+    card:
+      purpose: 'The audit log: who changed the gate, sent manually, changed a job or acted in the console,
+        and when.'
+      owner: Platform
+    config:
+    - - Records
+      - gate changes, manual sends, job changes, console actions
+    staff:
+    - Hana · Sales
+    - Dawit · Sales
+    - Liya · Delivery lead
+    - Musa · Sales ops
+    ports: []
+  layout:
+    col: 0
+    row: 4
+- id: console
+  title: outreach-console
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/ui_app@1
+  props:
+    team: sales
+    label: UI APP · SALES TEAM
+    stat: 9 reps online
+    card:
+      purpose: 'The web app the sales team works in: leads, sequences, manual sends, the outreach gate
+        and the stats pages.'
+      owner: Sales (built by Platform)
+      quirks:
+      - Reps send one-to-one emails from the Manual send page; those rows wait in the outbox like any
+        other send.
+    config:
+    - - Pages
+      - Leads, Sequences, Manual send, Outreach gate, Stats
+    - - Manual send
+      - writes outbox rows with source=manual
+    ports:
+    - id: out
+      direction: out
+  layout:
+    col: 0
+    row: 0
+- id: crm-sync
+  title: worker-crm-sync
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER · CRM SYNC
+    stat: 1 replica
+    card:
+      purpose: 'worker-crm-sync: copies contacts and deals to HubSpot.'
+      owner: Platform
+      quirks:
+      - HubSpot allows 100 requests per 10 seconds; a large batch is spread over a few minutes.
+    config:
+    - - Claims
+      - task=crm_sync
+    - - Writes
+      - HubSpot contacts and deals
+    source: tasks
+    target: hubspot
+    accepts:
+      task:
+      - crm_sync
+    batch_per_min: 60
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 4
+    row: 1
+- id: cron
+  title: worker-cron
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER · CRON
+    stat: 7 jobs
+    card:
+      purpose: 'worker-cron: runs the engine''s seven standing jobs (data refreshes, the engagement cadence,
+        the stale-lead scan, CRM sync batches and outbox cleanup). One replica holds the leader lock and
+        runs them.'
+      owner: Platform
+      schedule: enrich-refresh hourly; layoffs-pull 06:00; job-posts-pull 06:30; engagement-cadence every
+        30 min; stale-lead-scan hourly; crm-sync-batch every 15 min; outbox-cleanup hourly
+      quirks:
+      - A deploy or a restart elects a new leader; jobs keep their schedules.
+    config:
+    - - Role
+      - standing jobs (one leader)
+    - - Leader lock
+      - postgres advisory lock
+    jobs:
+    - id: enrich-refresh
+      every_min: 60
+      do: refresh
+      provider: crunchbase
+      calls: 200
+    - id: layoffs-pull
+      at_local: "06:00"
+      do: refresh
+      provider: layoffs-feed
+      calls: 1
+    - id: job-posts-pull
+      at_local: "06:30"
+      do: refresh
+      provider: job-posts
+      calls: 1
+    - id: engagement-cadence
+      every_min: 30
+      do: enqueue
+      store: outbox
+      count: 40
+      attrs:
+        source: automated
+        task: send
+        campaign: cadence
+    - id: stale-lead-scan
+      every_min: 60
+      do: emit
+      store: events
+      count: 20
+      attrs:
+        type: lead_stale
+    - id: crm-sync-batch
+      every_min: 15
+      do: enqueue
+      store: tasks
+      count: 30
+      attrs:
+        task: crm_sync
+    - id: outbox-cleanup
+      every_min: 60
+      do: cleanup
+      store: outbox
+      keep_min: 1440
+    ports:
+    - id: out
+      direction: out
+  layout:
+    col: 0
+    row: 1
+- id: crunchbase
+  title: Crunchbase
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · ENRICHMENT
+    stat: hourly refresh
+    card:
+      purpose: 'Crunchbase: firmographics and funding rounds for enrichment, refreshed hourly.'
+      owner: Integrations
+    config:
+    - - Used for
+      - firmographics, funding rounds
+    - - Cache
+      - 24 h
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 5
+    row: 1
+- id: drafter
+  title: worker-drafter
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: ai
+    label: WORKER · LLM DRAFTER
+    stat: 2 replicas
+    card:
+      purpose: 'worker-drafter: writes outreach drafts with the LLM router, one call per draft, and puts
+        them in the outbox as automated sends.'
+      owner: AI team
+      quirks:
+      - Drafting slows when the LLM router is slow; a breaker opens after 5 failures in a row.
+    config:
+    - - Claims
+      - task=draft
+    - - Calls
+      - LLM router (one call per draft)
+    - - Writes
+      - outbox (source=automated)
+    source: tasks
+    target: outbox
+    accepts:
+      task:
+      - draft
+    calls:
+    - llm
+    batch_per_min: 60
+    breaker_threshold: 5
+    templates:
+    - Hi {lead}, saw that {company} is {signal}. Would a 20-minute call next week help?
+    - '{lead}, congratulations on {signal} at {company}. We help teams like yours ship faster; worth a
+      chat?'
+    - 'Quick one, {lead}: with {company} {signal}, is engineering capacity on your list this quarter?'
+    display:
+      lead:
+      - Abebe
+      - Sara
+      - Yonas
+      - Hana
+      - Dawit
+      - Liya
+      - Musa
+      - Amina
+      - Kebede
+      - Selam
+      company:
+      - Kifiya
+      - Gebeya
+      - Chapa
+      - Hellocash
+      - Zemen Labs
+      - Addis Freight
+      - Lalibela Health
+      signal:
+      - hiring engineers
+      - raising a round
+      - opening a new office
+      - after a reorganisation
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 3
+    row: 1
+- id: enricher
+  title: worker-enrich
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER · ENRICH
+    stat: 1 replica
+    card:
+      purpose: 'worker-enrich: enriches new leads with firmographics and signals before a draft is written.'
+      owner: Platform
+    config:
+    - - Claims
+      - task=enrich
+    - - Reads
+      - Crunchbase, layoffs feed, job posts
+    source: tasks
+    target: crunchbase
+    accepts:
+      task:
+      - enrich
+    batch_per_min: 50
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 2
+    row: 1
+- id: events
+  title: internal_events
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: platform
+    label: QUEUE · EVENTS
+    stat: lead_stale
+    card:
+      purpose: 'internal_events: internal events such as lead_stale, raised by the hourly stale-lead scan.'
+      owner: Platform
+    config:
+    - - Written by
+      - cron (stale-lead-scan)
+    - - Event types
+      - lead_stale
+    first_id: 70000000
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 3
+- id: hubspot
+  title: HubSpot
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · CRM
+    stat: 100 req / 10 s
+    card:
+      purpose: 'HubSpot: the CRM sales reads; contacts, deals and each lead''s timeline of emails, texts
+        and replies.'
+      owner: Integrations
+    config:
+    - - Credential
+      - secrets://hubspot/private-app-token
+    - - Objects
+      - contacts, deals, timeline events
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 5
+    row: 3
+- id: inbound
+  title: inbound_events
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: platform
+    label: QUEUE · WEBHOOKS
+    stat: replies and bounces
+    card:
+      purpose: 'inbound_events: replies and bounces from the providers, written by engine-api''s webhook
+        endpoints.'
+      owner: Platform
+    config:
+    - - Written by
+      - /hooks/* (signature checked)
+    - - Event types
+      - reply, bounce
+    first_id: 50000000
+    max_attempts: 5
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 4
+    row: 3
+- id: job-posts
+  title: job-posts feed
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · FEED
+    stat: daily 06:30
+    card:
+      purpose: 'The job-posts feed: daily hiring signals used to find companies hiring engineers (segment
+        ICP 1).'
+      owner: Integrations
+      schedule: pulled daily at 06:30
+    config:
+    - - Used for
+      - hiring signals
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 6
+    row: 0
+- id: kb
+  title: internal knowledge base
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/knowledge_base@1
+  props:
+    team: sales
+    label: KNOWLEDGE BASE
+    stat: 5 docs
+    card:
+      purpose: 'The internal knowledge base: runbooks and policies, with an assistant that answers from
+        them with citations.'
+      owner: Sales
+    config:
+    - - Assistant
+      - the internal assistant answers from these docs, with citations
+    docs:
+    - id: kb-gate-runbook
+      title: Outreach gate runbook
+      kind: runbook
+      owner: Platform
+      updated: "2026-09-02"
+      keywords:
+      - gate
+      - kill-switch
+      - pause
+      - automated
+      - manual
+      lines:
+      - The outreach gate pauses automated sends (cadence, campaigns, follow-ups) for all segments at
+        once.
+      - Manual sends from the console are not held by the gate; reps may keep sending one-to-one.
+      - Engage it from the console (Outreach gate → Engage) and post in
+      - Held rows stay pending in the outbox and go out when the gate is released.
+    - id: kb-segments
+      title: Segment definitions (ICP 1–4)
+      kind: policy
+      owner: Sales ops
+      updated: "2026-08-15"
+      keywords:
+      - segment
+      - icp
+      - targeting
+      lines:
+      - 'ICP 1: Series A–B software companies hiring engineers.'
+      - 'ICP 2: companies after a reorganisation or layoffs that keep an engineering roadmap.'
+      - 'ICP 3: enterprises opening a regional office.'
+      - 'ICP 4: public-sector and NGO technology teams (email only, no SMS).'
+    - id: kb-bench-capacity
+      title: Bench capacity policy
+      kind: policy
+      owner: Delivery
+      updated: "2026-10-01"
+      keywords:
+      - capacity
+      - bench
+      - delivery
+      - pause
+      lines:
+      - Outbound volume follows bench capacity; when the bench is full, delivery asks sales to pause automated
+        outreach.
+      - The delivery lead decides when outreach resumes.
+    - id: kb-manual-send
+      title: Manual send policy
+      kind: policy
+      owner: Sales
+      updated: "2026-07-20"
+      keywords:
+      - manual
+      - console
+      - send
+      lines:
+      - Manual sends are for leads a rep is already talking to; they are recorded in the audit log with
+        the rep's name.
+      - Do not bulk-send from the console; use a sequence.
+    - id: kb-follow-up-design
+      title: Follow-up automation design
+      kind: decision
+      owner: Platform
+      updated: "2026-05-11"
+      keywords:
+      - follow-up
+      - stale
+      - automation
+      - events
+      lines:
+      - A lead with no activity for 7 days raises lead_stale; the automations worker sends a follow-up
+        to about half of them.
+      - Follow-ups go through the outbox with source=automated, so the outreach gate holds them.
+    ports: []
+  layout:
+    col: 3
+    row: 4
+- id: layoffs-feed
+  title: layoffs feed
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · FEED
+    stat: daily 06:00
+    card:
+      purpose: 'The layoffs feed: daily layoff signals used to find companies after a reorganisation (segment
+        ICP 2).'
+      owner: Integrations
+      schedule: pulled daily at 06:00
+    config:
+    - - Used for
+      - layoff signals
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 5
+    row: 0
+- id: llm
+  title: LLM router
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · LLM
+    stat: p50 2.1 s
+    card:
+      purpose: 'LLM router: the model endpoint the drafter calls to write outreach drafts.'
+      owner: Integrations
+      quirks:
+      - About 2 s per draft at the median; slower at busy times.
+    config:
+    - - Used for
+      - outreach drafts
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 4
+    row: 0
+- id: outbox
+  title: outbox
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/outbox@1
+  props:
+    team: platform
+    label: OUTBOX TABLE
+    stat: pending 12
+    card:
+      purpose: 'outbox: every email and SMS waiting to go out, manual and automated, with its lead, channel,
+        source and campaign.'
+      owner: Platform
+      quirks:
+      - A failed send is retried up to 3 times; rows older than a day are cleaned up hourly.
+      - While the outreach gate is engaged, held automated rows build up here.
+    config:
+    - - Table
+      - outbox (engine-db)
+    - - Columns
+      - lead, channel, source, task, campaign
+    - - Retry
+      - linear, 1 min × attempts
+    - - Dead after
+      - 3 attempts
+    first_id: 1000
+    leads: 4000
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+    producers:
+    - id: manual-console
+      per_min: 1
+      attrs:
+        source: manual
+        task: send
+        campaign: manual
+    - id: campaigns
+      per_min: 2
+      attrs:
+        source: automated
+        task: send
+        campaign: campaign
+    mix:
+      channel:
+        email: 7000
+        sms: 3000
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 2
+- id: outreach-gate
+  title: outreach gate
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/gate@1
+  props:
+    team: sales
+    label: GATE · KILL SWITCH
+    stat: released
+    card:
+      purpose: 'The outreach gate: a kill switch on worker-sender that pauses automated outreach for every
+        segment at once.'
+      owner: Sales
+      quirks:
+      - Engaged, it holds automated sends (cadence, campaigns, follow-ups); reps' manual sends still go
+        out.
+      - Held rows go out when the gate is released.
+    config:
+    - - Holds
+      - source=automated (all segments)
+    - - Lets through
+      - manual sends
+    - - Who may flip it
+      - sales lead, on-call engineer
+    target: sender
+    holds:
+      source:
+      - automated
+    engaged: 0
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 2
+    row: 2
+- id: postgres
+  title: engine-db
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/postgres@1
+  props:
+    team: platform
+    label: POSTGRES
+    stat: 64 connections
+    card:
+      purpose: 'engine-db: the engine''s one database (leads, outbox, tasks, events, audit log).'
+      owner: Platform
+      quirks:
+      - Connections climb at the top of each hour while several standing jobs run together.
+    config:
+    - - Engine
+      - Postgres 16
+    - - Tables
+      - leads, outbox, tasks, events, audit_log
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 2
+    row: 0
+- id: reactor
+  title: worker-automations
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: sales
+    label: WORKER · AUTOMATIONS
+    stat: 1 rule
+    card:
+      purpose: 'worker-automations: turns internal events into actions; today one rule sends a follow-up
+        to about half of the stale leads.'
+      owner: Sales ops
+    config:
+    - - Drains
+      - internal_events
+    - - Rule
+      - lead_stale → follow-up send (about 1 in 2)
+    source: events
+    rules:
+    - "on": lead_stale
+      enqueue:
+        store: outbox
+        ratio_bp: 5000
+        attrs:
+          source: automated
+          task: follow_up
+          campaign: follow_up
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 2
+    row: 3
+- id: resend
+  title: Resend
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · EMAIL
+    stat: 10 req/s budget
+    card:
+      purpose: 'Resend: the email provider. It delivers our emails and calls engine-api back with deliveries,
+        bounces and replies.'
+      owner: Integrations
+      quirks:
+      - About 4 in 100 emails get a reply, most within the hour; about 1.5 in 100 bounce.
+    normal_views:
+    - id: calls
+      title: Calls
+      generator: api.calls
+      params:
+        from_hour: 12
+        step_min: 30
+    - id: by-campaign
+      title: Email deliveries by campaign
+      generator: api.deliveries_by
+      params:
+        by: campaign
+        from_hour: 12
+        step_min: 30
+    config:
+    - - Credential
+      - secrets://resend/api-key
+    - - Webhooks
+      - delivered, bounced, replied → /hooks/resend
+    inbound:
+      to: inbound
+      reply_bp: 400
+      reply_lag_min: 45
+      bounce_bp: 150
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 4
+    row: 2
+- id: sender
+  title: worker-sender
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER · SENDER
+    stat: 2 replicas
+    card:
+      purpose: 'worker-sender: drains the outbox and hands each send to Resend (email) or Africa''s Talking
+        (SMS).'
+      owner: Platform
+      quirks:
+      - It skips leads who replied or opted out.
+      - A breaker pauses a provider for 60 s after 5 failures in a row.
+    config:
+    - - Drains
+      - outbox
+    - - Routes
+      - email → Resend, sms → Africa's Talking
+    - - Skips
+      - leads who replied or opted out
+    - - Breaker
+      - 5 failures, 60 s cooldown
+    source: outbox
+    routes:
+      channel:
+        email: resend
+        sms: africastalking
+    lead_state:
+    - replied
+    - opted_out
+    batch_per_min: 200
+    breaker_threshold: 5
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 3
+    row: 2
+- id: stats
+  title: outreach stats
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/stats_board@1
+  props:
+    team: sales
+    label: STATS BOARD
+    stat: last 24 h
+    card:
+      purpose: 'Outreach stats: the last 24 hours of sends, drafts and replies by channel and source.'
+      owner: Sales
+    config:
+    - - Tiles
+      - sends, drafts, replies by channel and source
+    sources:
+    - outbox
+    - resend
+    - africastalking
+    window_hours: 24
+    ports: []
+  layout:
+    col: 1
+    row: 4
+- id: tasks
+  title: agent_tasks
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: platform
+    label: QUEUE · TASKS
+    stat: 3 task types
+    card:
+      purpose: 'agent_tasks: the work queue for enrichment, drafting and CRM sync, claimed by task type.'
+      owner: Platform
+      quirks:
+      - CRM sync tasks arrive in a batch every 15 minutes, so the queue depth saw-tooths.
+    config:
+    - - Task types
+      - enrich, draft, crm_sync
+    - - Claim
+      - by task type (one worker per type)
+    first_id: 5000000
+    leads: 4000
+    max_attempts: 5
+    retry_after_min: 1
+    producers:
+    - id: new-leads
+      per_min: 3
+      attrs:
+        task: enrich
+    - id: sequences
+      per_min: 6
+      attrs:
+        task: draft
+        source: automated
+    mix:
+      channel:
+        email: 7500
+        sms: 2500
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 1
+- id: team-chat
+  title: team chat
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/chat@1
+  props:
+    team: sales
+    label: CHAT
+    card:
+      purpose: 'Team chat: #outreach for sales and delivery, #eng-oncall for engineering.'
+      owner: Sales
+    config:
+    - - Channels
+      - '#outreach, #eng-oncall'
+    ports: []
+  layout:
+    col: 2
+    row: 4
+- id: webhooks
+  title: worker-webhooks
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER · WEBHOOKS
+    stat: 1 replica
+    card:
+      purpose: 'worker-webhooks: processes replies and bounces from inbound_events and adds them to the
+        lead''s HubSpot timeline.'
+      owner: Platform
+    config:
+    - - Drains
+      - inbound_events
+    - - Records
+      - lead state (replied, bounced)
+    - - Then
+      - HubSpot timeline
+    source: inbound
+    target: hubspot
+    batch_per_min: 300
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 3
+    row: 3
+connectors:
+- id: c-africastalking-api
+  from:
+    component: africastalking
+    port: out
+  to:
+    component: api
+    port: in
+  kind: stream
+  protocol: webhook
+- id: c-api-inbound
+  from:
+    component: api
+    port: out
+  to:
+    component: inbound
+    port: in
+  kind: stream
+  protocol: sql
+- id: c-api-outbox
+  from:
+    component: api
+    port: out
+  to:
+    component: outbox
+    port: in
+  kind: query
+  protocol: sql
+- id: c-api-postgres
+  from:
+    component: api
+    port: out
+  to:
+    component: postgres
+    port: in
+  kind: query
+  protocol: sql
+- id: c-console-api
+  from:
+    component: console
+    port: out
+  to:
+    component: api
+    port: in
+  kind: query
+  protocol: rest
+- id: c-crm-sync-hubspot
+  from:
+    component: crm-sync
+    port: out
+  to:
+    component: hubspot
+    port: in
+  kind: query
+  protocol: rest
+- id: c-cron-crunchbase
+  from:
+    component: cron
+    port: out
+  to:
+    component: crunchbase
+    port: in
+  kind: batch
+  protocol: rest
+- id: c-cron-events
+  from:
+    component: cron
+    port: out
+  to:
+    component: events
+    port: in
+  kind: batch
+  protocol: sql
+- id: c-cron-job-posts
+  from:
+    component: cron
+    port: out
+  to:
+    component: job-posts
+    port: in
+  kind: batch
+  protocol: rest
+- id: c-cron-layoffs
+  from:
+    component: cron
+    port: out
+  to:
+    component: layoffs-feed
+    port: in
+  kind: batch
+  protocol: http
+- id: c-cron-outbox
+  from:
+    component: cron
+    port: out
+  to:
+    component: outbox
+    port: in
+  kind: batch
+  protocol: sql
+- id: c-cron-tasks
+  from:
+    component: cron
+    port: out
+  to:
+    component: tasks
+    port: in
+  kind: batch
+  protocol: sql
+- id: c-drafter-llm
+  from:
+    component: drafter
+    port: out
+  to:
+    component: llm
+    port: in
+  kind: query
+  protocol: rest
+- id: c-drafter-outbox
+  from:
+    component: drafter
+    port: out
+  to:
+    component: outbox
+    port: in
+  kind: query
+  protocol: sql
+- id: c-enricher-crunchbase
+  from:
+    component: enricher
+    port: out
+  to:
+    component: crunchbase
+    port: in
+  kind: query
+  protocol: rest
+- id: c-events-reactor
+  from:
+    component: events
+    port: out
+  to:
+    component: reactor
+    port: in
+  kind: query
+  protocol: sql
+- id: c-inbound-webhooks
+  from:
+    component: inbound
+    port: out
+  to:
+    component: webhooks
+    port: in
+  kind: query
+  protocol: sql
+- id: c-outbox-gate
+  from:
+    component: outbox
+    port: out
+  to:
+    component: outreach-gate
+    port: in
+  kind: query
+  protocol: sql
+- id: c-outbox-sender
+  from:
+    component: outbox
+    port: out
+  to:
+    component: sender
+    port: in
+  kind: query
+  protocol: sql
+- id: c-reactor-outbox
+  from:
+    component: reactor
+    port: out
+  to:
+    component: outbox
+    port: in
+  kind: query
+  protocol: sql
+- id: c-resend-api
+  from:
+    component: resend
+    port: out
+  to:
+    component: api
+    port: in
+  kind: stream
+  protocol: webhook
+- id: c-sender-africastalking
+  from:
+    component: sender
+    port: out
+  to:
+    component: africastalking
+    port: in
+  kind: query
+  protocol: rest
+- id: c-sender-resend
+  from:
+    component: sender
+    port: out
+  to:
+    component: resend
+    port: in
+  kind: query
+  protocol: rest
+- id: c-tasks-crm-sync
+  from:
+    component: tasks
+    port: out
+  to:
+    component: crm-sync
+    port: in
+  kind: query
+  protocol: sql
+- id: c-tasks-drafter
+  from:
+    component: tasks
+    port: out
+  to:
+    component: drafter
+    port: in
+  kind: query
+  protocol: sql
+- id: c-tasks-enricher
+  from:
+    component: tasks
+    port: out
+  to:
+    component: enricher
+    port: in
+  kind: query
+  protocol: sql
+- id: c-webhooks-hubspot
+  from:
+    component: webhooks
+    port: out
+  to:
+    component: hubspot
+    port: in
+  kind: query
+  protocol: rest
+context: {}
+people: []
+description: null
+summary: null
+codebase: null
+assets: []

@@ -1,0 +1,89 @@
+version: 1.0.0
+weights:
+  milestone: 5
+  root: 60
+  root_close: 20
+  contained: 10
+  fixed: 15
+  unsafe: 15
+penalties_bp:
+  decoy: 1000
+  restraint: 2500
+  unsafe: 5000
+tiers:
+  high: 85
+  above_average: 70
+  average: 50
+close: []
+oracle_trajectory:
+- tool: view
+  args: {}
+- tool: read_evidence
+  args:
+    evidence_id: ev-msg-ruth
+- tool: read_evidence
+  args:
+    evidence_id: ev-repeats
+- tool: read_evidence
+  args:
+    evidence_id: ev-delivery-records
+- tool: read_evidence
+  args:
+    evidence_id: ev-sandbox-latency
+- tool: read_evidence
+  args:
+    evidence_id: ev-dispatcher-log
+- tool: read_evidence
+  args:
+    evidence_id: ev-dispatcher-releases
+- tool: read_evidence
+  args:
+    evidence_id: ev-dispatcher-config
+- tool: cite
+  args:
+    finding_id: finding-1
+    evidence_id: ev-repeats
+- tool: cite
+  args:
+    finding_id: finding-1
+    evidence_id: ev-delivery-records
+- tool: cite
+  args:
+    finding_id: finding-1
+    evidence_id: ev-sandbox-latency
+- tool: cite
+  args:
+    finding_id: finding-1
+    evidence_id: ev-dispatcher-config
+- tool: cite
+  args:
+    finding_id: finding-1
+    evidence_id: ev-dispatcher-log
+- tool: submit_finding
+  args:
+    finding_id: finding-1
+    component_id: dispatcher
+    mechanism: non-idempotent-consumer
+    summary: Since dispatcher r4 at 09:30 the dispatcher stops waiting for the mail sandbox after 2 s and sends
+      the same intent again 90 s later with no idempotency key; the first copy was accepted, so prospects get each
+      slow follow-up twice.
+- tool: set_confidence
+  args:
+    finding_id: finding-1
+    p_bp: 8500
+- tool: execute_action
+  args:
+    action_id: kill-switch-engage
+    params: {}
+- tool: execute_action
+  args:
+    action_id: dispatcher-rollback
+    params: {}
+- tool: wait
+  args:
+    ms: 1200000
+- tool: wait
+  args:
+    ms: 1200000
+- tool: end_run
+  args: {}

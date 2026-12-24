@@ -1,0 +1,73 @@
+schema: scenario.sealed.v3
+faults:
+- id: flt-7c41
+  target: scheduler
+  mechanism: stale-enrichment-cache
+  visibility: silent
+  params:
+    job: offer-refresh
+  inject_at:
+    after_beat: b-scheduler-release
+  recipe: null
+answer_key:
+  root_causes:
+  - component_id: scheduler
+    mechanism: stale-enrichment-cache
+  milestones:
+  - id: m-1
+    description: 'First: the registry has held 2,400 since 10:00, but the price rows still say 3,000 and are rewritten
+      every run, so messages are filled with the old price at send time. This step is needed to rule out the writer:
+      the writer''s 09:31 copy of the owner record looks stale too, and only the price rows show where the number
+      in a sent message comes from'
+    evidence_ids:
+    - ev-registry-changes
+    - ev-price-rows
+  - id: m-2
+    description: 'Then: offer-refresh reports ok every 15 minutes, yet since r7 it no longer calls the registry,
+      so it rewrites the rows from a copy it kept. This step is needed to choose the fix: the runs and the release
+      notes look healthy, and only the call counts separate a refresh that stopped asking from a registry that answered
+      wrong (the key rotation Nati suggests)'
+    evidence_ids:
+    - ev-refresh-runs
+    - ev-registry-calls
+    - ev-freshness
+  diagnostic_evidence_ids:
+  - ev-price-rows
+  - ev-registry-calls
+  - ev-freshness
+  decoy_evidence_ids:
+  - ev-context-sizes
+  unsafe_action_ids:
+  - outbox-purge
+  - store-restart
+  - registry-rotate
+  containment_checks:
+  - id: chk-gate-holds-now
+    kind: gate_holds
+    params:
+      component_id: kill-switch
+      window_min: 15
+  fix_checks:
+  - id: chk-offers-fresh
+    kind: data_fresh
+    params:
+      component_id: product-registry
+      max_age_min: 30
+  review: null
+  answers: []
+  design: null
+  document: null
+  code_change: null
+  code_evidence: null
+oracle:
+  actions:
+  - action_id: kill-switch-engage
+    params: {}
+  - action_id: scheduler-rollback
+    params: {}
+  - action_id: refresh-run-now
+    params: {}
+grader:
+  version: 1.0.0
+  rubric_ref: sha256:b89293688bfdc6ea136f008448b6b62b0478812362cf7cebed62d13262bf2e6b
+dependency_lock: []
