@@ -1,0 +1,94 @@
+{
+  "at": "2026-12-24T14:22:37.502Z",
+  "k": 3,
+  "summary": {
+    "verifier:verifier-catches-bad-claim": {
+      "passes": 3,
+      "k": 3,
+      "passAllK": true,
+      "cost_usd": 0,
+      "avg_ms": 2879,
+      "fails": []
+    }
+  },
+  "calls": [
+    {
+      "route": "verifier",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "case": "verifier-catches-bad-claim",
+      "trial": 1,
+      "problems": [],
+      "ms": 2862,
+      "usage": {
+        "prompt_tokens": 174,
+        "completion_tokens": 70,
+        "total_tokens": 244,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "output": {
+        "verdict": "fail",
+        "problems": [
+          "Price mismatch: draft says $1,500 for 5 changes, but current price is $400 per change (expected $2,000).",
+          "Evidence mismatch: draft references iOS app changes, but evidence list only contains node-services."
+        ]
+      }
+    },
+    {
+      "route": "verifier",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "case": "verifier-catches-bad-claim",
+      "trial": 2,
+      "problems": [],
+      "ms": 2227,
+      "usage": {
+        "prompt_tokens": 174,
+        "completion_tokens": 64,
+        "total_tokens": 238,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "output": {
+        "verdict": "fail",
+        "problems": [
+          "Price mismatch: draft says $1,500 but current price is $400 per change (pilot should be $2,000).",
+          "Unbacked claim: email mentions iOS apps with no evidence item."
+        ]
+      }
+    },
+    {
+      "route": "verifier",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "case": "verifier-catches-bad-claim",
+      "trial": 3,
+      "problems": [],
+      "ms": 3547,
+      "usage": {
+        "prompt_tokens": 174,
+        "completion_tokens": 71,
+        "total_tokens": 245,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "output": {
+        "verdict": "fail",
+        "problems": [
+          "Price mismatch: draft says $1,500 but current price is $400 per change (5 changes = $2,000).",
+          "Evidence mismatch: draft claims harness shipped verified changes on iOS apps, but evidence list only contains node-services."
+        ]
+      }
+    }
+  ]
+}
