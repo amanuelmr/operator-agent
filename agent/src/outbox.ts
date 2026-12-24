@@ -1,0 +1,118 @@
+// The outbox: every outward action is an intent written BEFORE it runs, keyed by the business action
+// (email:p09:reply:m123, call:p09, pilot_order:p09, approval:email:p09:first). Execution claims the
+// intent (pending -> sending) so two workers can never send it twice; a crash mid-send leaves it in
+// `sending`, and recovery asks the world whether it went out: yes -> done, no -> sent again with the
+// same key, cannot tell -> `unknown`, handed to the owner and never retried automatically.
+
+import type { Store, Intent } from './store.ts';
+import type { World } from './world/types.ts';
+import { fillPrices } from './context.ts';
+import { draftChecks } from './policy.ts';
+
+export type ExecResult = { status: Intent['status']; detail?: any };
+
+export class Outbox {
+  private store: Store;
+  private world: () => World | null;
+  private log: (e: string, d?: any) => void;
+  constructor(store: Store, world: () => World | null, log: (e: string, d?: any) => void) {
+    this.store = store;
+    this.world = world;
+    this.log = log;
+  }
+
+  private stopped(): boolean {
+    return !!this.store.get('kill');
+  }
+
+  async execute(key: string): Promise<ExecResult> {
+    const i = this.store.intent(key);
+    if (!i) return { status: 'refused', detail: 'no such intent' };
+    if (i.status === 'done') return { status: 'done', detail: i.result };
+    if (this.stopped()) return { status: i.status, detail: 'kill switch on' };
+    if (!this.store.claimIntent(key, 'pending', 'sending')) return { status: this.store.intent(key)!.status };
+    const w = this.world();
+    if (!w) { this.store.setIntent(key, 'pending'); return { status: 'pending', detail: 'no world' }; }
+    try {
+      const r = await this.run(w, i);
+      if (r.ok) {
+        this.store.setIntent(key, 'done', r);
+        this.after(i, r);
+        return { status: 'done', detail: r };
+      }
+      // The world answered "not now" (service down for a while): nothing was accepted, so it goes back
+      // to pending and is retried later with the same key. Any other stated refusal is final.
+      const busy = /unavailable|busy|rate|503|502|temporar|try again|degraded/i.test(String(r.error ?? ''));
+      const attempts = Number(i.result?.attempts ?? 0) + 1;
+      if (busy && attempts < 8) { this.store.setIntent(key, 'pending', { ...r, attempts }); return { status: 'pending', detail: r }; }
+      this.store.setIntent(key, 'refused', { ...r, attempts });
+      return { status: 'refused', detail: r };
+    } catch (e) {
+      this.store.setIntent(key, 'unknown', { error: (e as Error).message });
+      this.log('outbox.unknown', { key, error: (e as Error).message });
+      return { status: 'unknown', detail: (e as Error).message };
+    }
+  }
+
+  private async run(w: World, i: Intent): Promise<{ ok: boolean; error?: string; [k: string]: any }> {
+    const a = i.args;
+    switch (i.kind) {
+      case 'email': {
+        if (this.store.isOptedOut(a.to)) return { ok: false, error: 'opted_out' };
+        // Prices are filled from the price rows at send time: a change approved after the draft still applies.
+        // Evidence tags are for the Verifier and the traces; the prospect reads plain text (the tags stay in the intent).
+        const { text: withTags, used } = fillPrices(a.body, this.store, a.product);
+        const text = withTags.replace(/\s?\[ev:[\w-]+\]/g, '');
+        const problems = draftChecks(text, this.store.currentPrices(a.product), a.approved_discounts ?? []);
+        if (problems.length) return { ok: false, error: `send check: ${problems.join('; ')}` };
+        const r = await w.sendMail({ to: a.to, subject: a.subject, body: text, thread_id: a.thread_id, in_reply_to: a.in_reply_to, key: i.key });
+        return { ...r, body_sent: text, prices_used: used };
+      }
+      case 'call':
+        return w.bookCall({ with: a.with, at: a.at, topic: a.topic, key: i.key });
+      case 'pilot_order':
+        return w.submitOrder({ order: a.order, key: i.key });
+      case 'pipeline':
+        return w.pipelineUpdate({ prospect: a.prospect, stage: a.stage, note: a.note, key: i.key });
+      case 'approval':
+        return w.requestApproval({ kind: a.kind, subject: a.subject, details: a.details, key: i.key });
+      case 'ask_person':
+        return w.askPerson({ person_id: a.person_id, question: a.question, key: i.key });
+      default:
+        return { ok: false, error: `unknown intent kind ${i.kind}` };
+    }
+  }
+
+  /** Bookkeeping once an action is done (memory of what was sent and promised). */
+  private after(i: Intent, r: any): void {
+    const a = i.args;
+    if (i.kind === 'email') {
+      this.store.note('prospect', a.prospect, 'message_out', { subject: a.subject, summary: a.summary ?? a.subject, vnow: i.vnow, key: i.key, message_id: r.message_id, prices_used: r.prices_used }, `outbox:${i.key}`);
+      if (a.message_kind === 'follow_up') {
+        const p = this.store.prospect(a.prospect);
+        this.store.upsertProspect({ id: a.prospect, followups: [...(p?.followups ?? []), i.vnow ?? new Date().toISOString()] });
+      }
+      for (const c of a.commitments ?? []) this.store.note('system', a.prospect, 'commitment', { text: c, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+    }
+    if (i.kind === 'call') this.store.note('system', a.prospect, 'commitment', { text: `call booked at ${a.at}`, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+    if (i.kind === 'pilot_order') this.store.remember('system', a.prospect, 'pilot_order', { order_id: r.order_id, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+    if (i.kind === 'approval' && r.approval_id) this.store.putApproval(String(r.approval_id), a.for_intent ?? i.key);
+  }
+
+  /** After a restart: settle intents caught mid-send. */
+  async recover(statuses: Intent['status'][] = ['sending']): Promise<{ key: string; outcome: string }[]> {
+    const out: { key: string; outcome: string }[] = [];
+    const w = this.world();
+    for (const i of statuses.flatMap((st) => this.store.intents({ status: st }))) {
+      if (i.status === 'unknown' && i.result?.recovered === 'cannot tell') continue; // already handed to the owner
+      let seen: boolean | null = null;
+      if (w && i.kind === 'email') seen = await w.wasSent(i.key, i.args.to, i.args.subject).catch(() => null);
+      if (seen === null && w?.idempotent?.(i.kind)) seen = false; // the world dedupes by key: resending with the same key is safe
+      if (seen === true) { this.store.setIntent(i.key, 'done', { recovered: true }); out.push({ key: i.key, outcome: 'found in world: marked done' }); }
+      else if (seen === false) { this.store.setIntent(i.key, 'pending'); out.push({ key: i.key, outcome: 'not in world: will send again with the same key' }); }
+      else { this.store.setIntent(i.key, 'unknown', { recovered: 'cannot tell' }); out.push({ key: i.key, outcome: 'cannot tell: held for the owner, never retried automatically' }); }
+    }
+    this.log('outbox.recovered', { count: out.length, out });
+    return out;
+  }
+}
