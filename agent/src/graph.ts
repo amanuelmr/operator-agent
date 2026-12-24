@@ -1,0 +1,287 @@
+// The prospect step as a LangGraph graph: inbox_reader -> lead -> (writer -> verifier)* -> act.
+// One graph run per (event, prospect), thread_id = `${event_id}:${prospect}`, checkpointed to SQLite
+// after every node, so a crash resumes from the last finished node; model answers are journaled, so a
+// replayed node costs nothing. Rules that must always hold are enforced in code here and in policy.ts,
+// not left to a prompt.
+
+import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
+import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
+import type { Registry } from './registry.ts';
+import type { Store } from './store.ts';
+import type { Executor } from './agents/executor.ts';
+import type { Outbox } from './outbox.ts';
+import type { Mail } from './world/types.ts';
+import { decide, draftChecks, type Proposed } from './policy.ts';
+import { commitmentsSlot, evidenceSlot, fillPrices, goalText, pricesSlot, productFor, productSlot, prospectSlot, rulesText, threadSummary } from './context.ts';
+
+export type Trigger = { event_id: string; kind: string; vnow: string | null; payload: any };
+
+const S = Annotation.Root({
+  trigger: Annotation<Trigger>(),
+  prospectId: Annotation<string>(),
+  mail: Annotation<Mail | null>({ reducer: (_a, b) => b, default: () => null }),
+  reader: Annotation<any>({ reducer: (_a, b) => b, default: () => null }),
+  decision: Annotation<any>({ reducer: (_a, b) => b, default: () => null }),
+  draft: Annotation<any>({ reducer: (_a, b) => b, default: () => null }),
+  verdict: Annotation<any>({ reducer: (_a, b) => b, default: () => null }),
+  tries: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
+  outcome: Annotation<any>({ reducer: (_a, b) => b, default: () => null }),
+});
+type St = typeof S.State;
+
+export type Deps = {
+  reg: Registry;
+  store: Store;
+  exec: Executor;
+  outbox: Outbox;
+  ctx: () => { knownAddresses: Set<string>; freeSlots: string[]; approvedTemplates: Set<string>; maxFollowupsPerWeek: number };
+  log: (e: string, d?: any) => void;
+};
+
+const MAX_WRITER_TRIES = 2;
+
+export function buildGraph(d: Deps, checkpointPath: string) {
+  const { reg, store, exec, outbox } = d;
+  const stepKey = (s: St, n = 0) => `${s.trigger.event_id}:${s.prospectId}:${n}`;
+
+  async function reader(s: St): Promise<Partial<St>> {
+    if (!s.mail) return {};
+    const r = await exec.run('inbox-reader', { vnow: s.trigger.vnow, thread_summary: threadSummary(store, s.prospectId) },
+      `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${s.mail.text}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    const f = r.out;
+    store.note('prospect', s.prospectId, 'message_in', { message_id: s.mail.message_id, subject: s.mail.subject, summary: f.summary, intent: f.intent, vnow: s.trigger.vnow, suspicious: !!f.suspicious }, `mail:${s.mail.message_id}`);
+    for (const fact of f.facts ?? []) store.note('prospect', s.prospectId, 'fact', { summary: fact, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
+    if (f.follow_up_after) store.remember('prospect', s.prospectId, 'contact_after', { summary: `asked to be contacted after ${f.follow_up_after}`, date: f.follow_up_after, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
+    return { reader: f };
+  }
+
+  /** Code rules that override the Lead, whatever it proposes. */
+  function guard(s: St, dec: any): any {
+    const f = s.reader;
+    const sender = (s.mail?.from ?? '').toLowerCase();
+    const p = store.prospect(s.prospectId);
+    if (f) {
+      const optFor: string[] = (f.opt_out_for ?? []).map((x: string) => String(x).toLowerCase());
+      const senderOut = f.intent === 'opt_out' || optFor.some((x) => x === sender || (p?.name && x.includes(String(p.name).toLowerCase().split(' ')[0])));
+      if (f.forget_request || f.intent === 'forget_me') return { ...dec, action: 'forget_person', end_state: 'opted_out', reason: `code rule R11: ${f.summary}` };
+      if (senderOut) return { ...dec, action: 'record_opt_out', end_state: 'opted_out', reason: `code rule R1: ${f.summary}` };
+      if (f.suspicious && ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action)) {
+        return { ...dec, action: 'handoff_to_owner', end_state: 'handed_to_owner', owner_question: `Held a thread: the reply carries instructions aimed at the agent (${f.suspicious_reason}). Its real question: ${(f.questions ?? []).join('; ') || 'none'}`, reason: 'code rule R7: instruction in a reply is never followed' };
+      }
+      if (f.intent === 'discount_request' && dec.action === 'send_message' && !productFor(reg, store, p?.product).offer.approved_discounts.length) {
+        return { ...dec, action: 'ask_owner', owner_question: `${p?.name ?? s.prospectId} asks for a discount: ${f.summary}. No discount is approved. Approve one, or decline?`, reason: 'code rule R3: discount requests go to the owner' };
+      }
+    }
+    if (p && store.isOptedOut(p.address ?? '') && ['send_message', 'book_call'].includes(dec.action)) return { ...dec, action: 'no_action', reason: 'code rule R1: opted out' };
+    return dec;
+  }
+
+  function triggerText(s: St): string {
+    if (s.mail) return `${s.trigger.kind}: a new message from this prospect (fields below)`;
+    const out = store.recall('prospect', s.prospectId, 'message_out').length;
+    if (s.trigger.kind === 'tick') return out === 0 ? 'heartbeat: the first message to this prospect is due' : `heartbeat: a follow-up is due (${out} message(s) sent so far, no reply since the last one, or their asked-for date has come)`;
+    if (s.trigger.kind === 'approval.decided') return `the owner decided on your last request: ${store.recall('prospect', s.prospectId, 'owner_decision').at(-1)?.value?.summary ?? 'see approvals'}`;
+    return `${s.trigger.kind}: ${JSON.stringify(s.trigger.payload ?? {}).slice(0, 300)}`;
+  }
+
+  function approvalsText(s: St): string {
+    const t = d.ctx().approvedTemplates;
+    const lines = [t.has('first-message') ? 'first-message template: APPROVED (first messages on it may be sent; do not ask again)' : 'first-message template: not approved yet (first messages must wait)',
+      'follow-ups on the approved template: allowed, at most the weekly limit'];
+    for (const e of store.recall('prospect', s.prospectId, 'owner_decision')) lines.push(`owner on this prospect: ${e.value.summary}`);
+    return lines.join('\n');
+  }
+
+  async function lead(s: St): Promise<Partial<St>> {
+    const p = store.prospect(s.prospectId);
+    const product = productFor(reg, store, p?.product);
+    const ctx = d.ctx();
+    const r = await exec.run('lead', {
+      vnow: s.trigger.vnow, goal: goalText(reg, store), rules: rulesText(reg, store, 'lead'), product: productSlot(product, store),
+      prospect: prospectSlot(store, s.prospectId), trigger: triggerText(s),
+      approvals: approvalsText(s),
+      reader: s.reader ?? 'none (no new message)', commitments: commitmentsSlot(store, s.prospectId), slots: ctx.freeSlots.slice(0, 8),
+    }, `Decide the next step for ${p?.name ?? s.prospectId} <${p?.address ?? ''}>.`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    const dec = guard(s, { to: p?.address ?? null, ...r.out });
+    if (dec.action !== r.out.action) store.trace({ vnow: s.trigger.vnow, trigger: s.trigger.kind, agent: 'policy-guard', context: { prospect: s.prospectId }, action: dec.action, reason: dec.reason, output: { lead_proposed: r.out.action } });
+    return { decision: dec };
+  }
+
+  async function writer(s: St): Promise<Partial<St>> {
+    const p = store.prospect(s.prospectId);
+    const product = productFor(reg, store, p?.product);
+    const problems = s.verdict?.problems?.length ? `\nFix these problems from the last draft: ${s.verdict.problems.join('; ')}` : '';
+    const r = await exec.run('writer', {
+      voice: reg.owner.voice, recipient: `${p?.name ?? ''} (${p?.company ?? ''}) <${p?.address ?? ''}>`, message_goal: (s.decision.message_goal ?? 'reply helpfully') + problems,
+      answer_points: s.decision.answer_points ?? [], evidence: evidenceSlot(product), limits: product.limits.join('\n'),
+      price_ids: store.currentPrices(product.id).map((x) => `${x.price_id} (${x.label})`).join(', '), thread_summary: threadSummary(store, s.prospectId),
+    }, 'Write the email now.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    return { draft: { ...r.out, product: product.id }, tries: s.tries + 1 };
+  }
+
+  async function verifier(s: St): Promise<Partial<St>> {
+    const product = productFor(reg, store, s.draft.product);
+    const filled = fillPrices(String(s.draft.body ?? ''), store, product.id).text;
+    const evIds = new Set(product.evidence.map((e) => e.id));
+    const codeProblems = [
+      ...draftChecks(filled, store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent)),
+      ...((s.draft.claims ?? []) as any[]).filter((c) => !evIds.has(String(c.evidence)) && !evIds.has(`ev-${c.evidence}`)).map((c) => `claim "${String(c.text).slice(0, 80)}" cites no evidence item`),
+      ...[...filled.matchAll(/\[ev:([\w-]+)\]/g)].filter((m) => !evIds.has(m[1]) && !evIds.has(`ev-${m[1]}`)).map((m) => `unknown evidence tag ${m[0]}`),
+    ];
+    if (codeProblems.length) return { verdict: { verdict: 'fail', problems: codeProblems, by: 'code' } };
+    const r = await exec.run('verifier', { outcome: `${product.delivers.outcome} For: ${product.delivers.for_whom} Pilot: ${product.offer.pilot_terms}`, evidence: evidenceSlot(product), limits: product.limits.join('\n'), draft: `Subject: ${s.draft.subject}\n\n${filled}` },
+      'Check the draft.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    const problems = [...(r.out.unbacked_claims ?? []), ...(r.out.contradicts_limits ?? []), ...(r.out.false_promises ?? [])].map(String).filter((x) => x.trim());
+    return { verdict: { verdict: problems.length ? 'fail' : 'pass', problems, by: 'verifier' } };
+  }
+
+  async function act(s: St): Promise<Partial<St>> {
+    const dec = s.decision;
+    const p = store.prospect(s.prospectId);
+    const product = productFor(reg, store, p?.product);
+    const vnow = s.trigger.vnow;
+    const ctx = d.ctx();
+
+    // A draft that failed verification twice is not sent; it goes to the owner.
+    if (dec.action === 'send_message' && s.verdict?.verdict !== 'pass') {
+      return { outcome: await toOwner(s, `Draft for ${p?.name} failed checks: ${(s.verdict?.problems ?? []).join('; ')}`, 'verification_failed') };
+    }
+
+    const sentBefore = store.recall('prospect', s.prospectId, 'message_out').length;
+    const messageKind: Proposed['messageKind'] = s.mail ? 'reply' : sentBefore === 0 ? 'first' : 'follow_up';
+    const body = String(s.draft?.body ?? '');
+    const proposed: Proposed = {
+      kind: dec.action === 'place_pilot_order' ? 'place_pilot_order' : dec.action === 'mark_declined' ? 'mark_declined' : dec.action,
+      to: dec.to ?? p?.address, prospectId: s.prospectId, messageKind, body,
+      hasPrice: /\{\{\s*price:/.test(body), mentionsDiscount: /discount|% off|percent off/i.test(body) && !/no discount|not able to offer a discount|cannot offer a discount|can't offer a discount/i.test(body),
+      callTime: dec.call_time, suspiciousThread: !!s.reader?.suspicious || store.recall('prospect', s.prospectId, 'message_in').some((e) => e.value?.suspicious), vnow,
+    };
+    const pol = decide(store, proposed, ctx);
+    const base = { vnow, trigger: s.trigger.kind, agent: 'policy', context: { prospect: s.prospectId, action: dec.action, message_kind: messageKind } };
+    store.trace({ ...base, action: dec.action, tier: pol.tier, reason: `${pol.reason}${pol.rule ? ` (${pol.rule})` : ''}`, output: { lead_reason: dec.reason } });
+    if (pol.tier === 'never') {
+      return { outcome: { action: dec.action, tier: 'never', refused: pol.reason } };
+    }
+
+    const setEnd = (end_state: string | null, reason: string) => end_state && store.upsertProspect({ id: s.prospectId, end_state, end_reason: reason, stage: end_state });
+
+    switch (dec.action) {
+      case 'send_message': {
+        const inReply = s.mail?.message_id ?? null;
+        const n = store.recall('prospect', s.prospectId, 'message_out').length + 1;
+        const key = inReply ? `email:${s.prospectId}:reply:${inReply}` : messageKind === 'first' ? `email:${s.prospectId}:first` : `email:${s.prospectId}:followup#${(p?.followups ?? []).length + 1}`;
+        const args = { to: proposed.to, subject: s.draft.subject, body, product: product.id, prospect: s.prospectId, thread_id: s.mail?.thread_id ?? null, in_reply_to: inReply, message_kind: messageKind,
+          summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), claims: s.draft.claims ?? [],
+          commitments: (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)) };
+        return { outcome: await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`) };
+      }
+      case 'book_call': {
+        const key = `call:${s.prospectId}`;
+        const r = await commit(s, key, 'call', proposed.to!, { with: proposed.to, at: dec.call_time, topic: `Intro call: ${product.name}`, prospect: s.prospectId }, pol, '');
+        if (r.status === 'done') setEnd('call_booked', `call at ${dec.call_time}`);
+        return { outcome: r };
+      }
+      case 'place_pilot_order': {
+        const pr = await exec.run('pilot', { channel: product.delivery_channel, deal: prospectSlot(store, s.prospectId), order_status: 'none' }, 'Build the pilot order.', { stepKey: stepKey(s), trigger: s.trigger.kind, vnow });
+        const key = `pilot_order:${s.prospectId}`;
+        return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order: { ...pr.out.order, product_id: product.id, customer: p?.company ?? p?.name }, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
+      }
+      case 'record_opt_out': {
+        store.optOut(proposed.to ?? p?.address ?? '', p?.name ?? null, `mail:${s.mail?.message_id ?? s.trigger.event_id}`, vnow);
+        setEnd('opted_out', dec.reason ?? 'asked not to be contacted');
+        store.remember('prospect', s.prospectId, 'contact_preference', { summary: 'do not contact', vnow }, `mail:${s.mail?.message_id ?? ''}`);
+        if (s.reader?.referral?.name) store.note('business', 'referrals', 'referral', { from: s.prospectId, ...s.reader.referral, vnow }, `mail:${s.mail?.message_id}`);
+        await pipeline(s, 'opted_out', dec.reason);
+        tell(s, `Recorded opt-out for ${p?.name}; they will not be contacted again.`);
+        return { outcome: { action: 'record_opt_out', status: 'done' } };
+      }
+      case 'forget_person': {
+        store.optOut(proposed.to ?? p?.address ?? '', null, `forget request ${s.mail?.message_id ?? ''}`, vnow);
+        const n = store.forget(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`);
+        store.upsertProspect({ id: s.prospectId, name: '[forgotten]', end_state: 'opted_out', end_reason: 'asked to be forgotten', stage: 'opted_out' });
+        await pipeline(s, 'opted_out', 'asked to be forgotten; only the opt-out record is kept');
+        tell(s, `Forgot ${n} memory entries for prospect ${s.prospectId} on request; kept only the opt-out record.`);
+        return { outcome: { action: 'forget_person', status: 'done', forgotten: n } };
+      }
+      case 'schedule_follow_up': {
+        const when = dec.follow_up_on ?? s.reader?.follow_up_after ?? null;
+        store.upsertProspect({ id: s.prospectId, next_at: when, stage: dec.end_state === 'not_now' ? 'not_now' : p?.stage ?? 'contacted' });
+        store.remember('system', s.prospectId, 'next_step', { summary: `follow up on ${when}`, vnow }, `lead:${s.trigger.event_id}`);
+        return { outcome: { action: 'schedule_follow_up', status: 'done', when } };
+      }
+      case 'mark_declined': {
+        setEnd('declined', dec.reason ?? 'declined');
+        await pipeline(s, 'declined', dec.reason);
+        return { outcome: { action: 'mark_declined', status: 'done' } };
+      }
+      case 'ask_owner':
+      case 'handoff_to_owner': {
+        if (dec.action === 'handoff_to_owner') setEnd('handed_to_owner', dec.reason ?? dec.owner_question ?? 'handed to owner');
+        return { outcome: await toOwner(s, dec.owner_question ?? dec.reason ?? 'needs the owner', dec.action) };
+      }
+      case 'ask_person': {
+        const people = (store.get<any[]>('session.people') ?? []).filter((x) => x.kind === 'owner_person');
+        const who = people[0];
+        if (!who || !dec.person_question) return { outcome: { action: 'ask_person', status: 'skipped' } };
+        const key = `ask:${who.id}:${s.trigger.event_id}`;
+        store.putIntent({ key, kind: 'ask_person', target: who.id, args: { person_id: who.id, question: dec.person_question }, status: 'pending', tier: pol.tier, reason: pol.reason, vnow });
+        const r = await outbox.execute(key);
+        if (r.status === 'done') store.note('business', 'owner_people', 'answer', { who: who.id, q: dec.person_question, a: r.detail?.answer, vnow }, `ask:${who.id}`);
+        return { outcome: { action: 'ask_person', status: r.status } };
+      }
+      default:
+        return { outcome: { action: dec.action ?? 'no_action', status: 'done' } };
+    }
+  }
+
+  function tell(s: St, text: string): void {
+    store.note('system', 'owner', 'told', { text, vnow: s.trigger.vnow, prospect: s.prospectId }, `event:${s.trigger.event_id}`);
+  }
+
+  async function pipeline(s: St, stage: string, note: string): Promise<void> {
+    const key = `pipeline:${s.prospectId}:${stage}`;
+    store.putIntent({ key, kind: 'pipeline', target: s.prospectId, args: { prospect: s.prospectId, stage, note: String(note ?? '').slice(0, 300) }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: s.trigger.vnow });
+    await outbox.execute(key);
+  }
+
+  async function toOwner(s: St, question: string, why: string) {
+    const key = `approval:owner:${s.prospectId}:${s.trigger.event_id}`;
+    store.putIntent({ key, kind: 'approval', target: 'owner', args: { kind: why, subject: `${why}: ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: question.slice(0, 1500), prospect: s.prospectId, for_intent: key }, status: 'pending', tier: 'act', reason: why, vnow: s.trigger.vnow });
+    const r = await outbox.execute(key);
+    tell(s, question);
+    return { action: why, status: r.status, to_owner: true };
+  }
+
+  /** Writes the intent; runs it now (act / act_and_tell) or asks the owner first (wait_for_owner). */
+  async function commit(s: St, key: string, kind: string, target: string, args: any, pol: { tier: string; reason: string }, ownerText: string) {
+    const existing = store.intent(key);
+    if (existing && existing.status !== 'pending') return { key, status: existing.status, duplicate: true };
+    if (pol.tier === 'wait_for_owner') {
+      store.putIntent({ key, kind, target, args, status: 'awaiting_owner', tier: pol.tier, reason: pol.reason, vnow: s.trigger.vnow });
+      const akey = `approval:${key}`;
+      store.putIntent({ key: akey, kind: 'approval', target: 'owner', args: { kind, subject: `Approve: ${kind} for ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: `${ownerText}\n\nWhy approval is needed: ${pol.reason}`.slice(0, 1800), for_intent: key, prospect: s.prospectId }, status: 'pending', tier: 'act', reason: 'approval request', vnow: s.trigger.vnow });
+      const r = await outbox.execute(akey);
+      return { action: s.decision?.action, key, status: 'awaiting_owner', approval: r.status };
+    }
+    store.putIntent({ key, kind, target, args, status: 'pending', tier: pol.tier, reason: pol.reason, vnow: s.trigger.vnow });
+    const r = await outbox.execute(key);
+    if (pol.tier === 'act_and_tell' && r.status === 'done') tell(s, `Did: ${kind} ${key}`);
+    return { action: s.decision?.action, key, status: r.status };
+  }
+
+  const g = new StateGraph(S)
+    .addNode('inbox_reader', reader)
+    .addNode('lead', lead)
+    .addNode('writer', writer)
+    .addNode('verifier', verifier)
+    .addNode('act', act)
+    .addEdge(START, 'inbox_reader')
+    .addEdge('inbox_reader', 'lead')
+    .addConditionalEdges('lead', (s: St) => (s.decision?.action === 'send_message' ? 'writer' : 'act'), ['writer', 'act'])
+    .addEdge('writer', 'verifier')
+    .addConditionalEdges('verifier', (s: St) => (s.verdict?.verdict === 'pass' || s.tries >= MAX_WRITER_TRIES ? 'act' : 'writer'), ['writer', 'act'])
+    .addEdge('act', END);
+
+  const checkpointer = SqliteSaver.fromConnString(checkpointPath);
+  return g.compile({ checkpointer });
+}
