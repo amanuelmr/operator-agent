@@ -15,6 +15,7 @@ export type Proposed = {
   mentionsDiscount?: boolean;
   callTime?: string | null;
   suspiciousThread?: boolean;
+  priceDrift?: string | null;
   vnow?: string | null;
 };
 export type Decision = { tier: Tier; reason: string; rule: string | null };
@@ -39,6 +40,7 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
   switch (a.kind) {
     case 'send_message': {
       if (a.mentionsDiscount) return { tier: 'wait_for_owner', reason: 'mentions a discount, which only the owner approves', rule: 'R3' };
+      if (a.hasPrice && a.priceDrift) return { tier: 'wait_for_owner', reason: `price changed since this person was quoted: ${a.priceDrift}; honouring the old price would be a discount, so the owner decides`, rule: 'R2' };
       if (a.hasPrice) return { tier: 'wait_for_owner', reason: 'quotes a price', rule: 'R2' };
       if (a.messageKind === 'follow_up') {
         const p = a.prospectId ? store.prospect(a.prospectId) : null;

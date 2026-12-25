@@ -53,11 +53,28 @@ export function pricesSlot(store: Store, productId: string): string {
 }
 
 /** One prospect's memory, newest last, compact. */
-export function prospectSlot(store: Store, prospectId: string, maxItems = 14): string {
+const tk = (x: string) => Math.ceil(x.length / 4);
+
+/** One prospect's memory: header and company record, then every saved fact (pinned, never dropped for age),
+ *  then the newest entries that fit the budget. Older entries stay in the database, not in the prompt. */
+export function prospectSlot(store: Store, prospectId: string, maxTokens = 1400): string {
   const p = store.prospect(prospectId);
   const entries = store.recall('prospect', prospectId);
-  const lines = entries.slice(-maxItems).map((e) => `[${e.key} @${(e.value?.vnow ?? e.at).slice(0, 16)} src:${e.source}] ${typeof e.value === 'string' ? e.value : JSON.stringify(e.value?.summary ?? e.value)}`);
-  return JSON.stringify({ id: prospectId, name: p?.name, company: p?.company, address: p?.address, stage: p?.stage, end_state: p?.end_state, follow_ups_sent: (p?.followups ?? []).length, next_contact_after: p?.next_at }) + '\n' + companyText(store, p?.company) + '\n' + lines.join('\n');
+  const line = (e: any) => `[${e.key} @${String(e.value?.vnow ?? e.at).slice(0, 16)} src:${e.source}] ${typeof e.value === 'string' ? e.value : JSON.stringify(e.value?.summary ?? e.value)}`;
+  const head = JSON.stringify({ id: prospectId, name: p?.name, company: p?.company, address: p?.address, stage: p?.stage, end_state: p?.end_state, follow_ups_sent: (p?.followups ?? []).length, next_contact_after: p?.next_at }) + '\n' + companyText(store, p?.company);
+  const PINNED = new Set(['fact', 'contact_after', 'contact_preference']);
+  const seen = new Set<string>();
+  const facts = entries.filter((e) => PINNED.has(e.key)).filter((e) => { const k = JSON.stringify(e.value?.summary ?? e.value); if (seen.has(k)) return false; seen.add(k); return true; }).slice(-25).map(line);
+  let room = maxTokens - tk(head) - tk(facts.join('\n')) - 20;
+  const recent: string[] = [];
+  for (const e of entries.filter((x) => !PINNED.has(x.key)).reverse()) {
+    const l = line(e);
+    if (tk(l) > room) break;
+    recent.unshift(l);
+    room -= tk(l);
+  }
+  const older = entries.filter((x) => !PINNED.has(x.key)).length - recent.length;
+  return `${head}\nFacts (kept for the whole cycle):\n${facts.join('\n') || 'none'}\nRecent${older ? ` (${older} older entries kept in the database, not shown)` : ''}:\n${recent.join('\n') || 'none'}`;
 }
 
 /** Commitments live in their own memory key, so compaction of the thread never drops them. */

@@ -9,9 +9,11 @@ import type { Store } from '../store.ts';
 
 export type RunOpts = { stepKey: string; trigger: string; vnow?: string | null; runId?: string | null; prospectId?: string | null };
 export type AgentRun = { out: any; model: string; cost_usd: number; tokens_in: number; tokens_out: number; replayed: boolean; context: ContextRecord };
-export type ContextRecord = { sources: Record<string, number>; total_tokens: number; budget_tokens: number; trimmed: string[]; redacted?: number };
+export type ContextRecord = { sources: Record<string, number>; total_tokens: number; budget_tokens: number; trimmed: string[]; redacted?: number; over_budget?: boolean };
 
 const tok = (s: string) => Math.ceil(s.length / 4);
+// Only history may be cut to fit the budget; rules, commitments, approvals, limits and the new message are never cut.
+const TRIMMABLE = ['thread_summary', 'prospect', 'deal', 'evidence', 'product'];
 
 function render(v: unknown): string {
   if (v == null) return 'none';
@@ -27,17 +29,17 @@ export function fill(agent: Agent, slots: Record<string, unknown>): { text: stri
   const rendered: Record<string, string> = Object.fromEntries(names.map((n) => [n, render(slots[n])]));
   const trimmed: string[] = [];
   let total = Object.values(rendered).reduce((a, s) => a + tok(s), 0);
-  // Trim the largest slots first until the context fits its budget.
+  // Trim history slots (in TRIMMABLE order, the largest of them first), keeping the newest text, until it fits.
   while (total > room) {
-    const [big] = Object.entries(rendered).sort((a, b) => b[1].length - a[1].length);
-    if (!big || big[1].length < 200) break;
+    const [big] = Object.entries(rendered).filter(([k, v]) => TRIMMABLE.includes(k) && v.length >= 200).sort((a, b) => b[1].length - a[1].length);
+    if (!big) break;
     const keep = Math.floor(big[1].length * 0.7);
     rendered[big[0]] = '…' + big[1].slice(big[1].length - keep);
     if (!trimmed.includes(big[0])) trimmed.push(big[0]);
     total = Object.values(rendered).reduce((a, s) => a + tok(s), 0);
   }
   const text = tmpl.replace(/\{\{(\w+)\}\}/g, (_, n) => rendered[n] ?? 'none');
-  return { text, ctx: { sources: Object.fromEntries(Object.entries(rendered).map(([k, v]) => [k, tok(v)])), total_tokens: fixed + total, budget_tokens: agent.context.budget_tokens, trimmed } };
+  return { text, ctx: { sources: Object.fromEntries(Object.entries(rendered).map(([k, v]) => [k, tok(v)])), total_tokens: fixed + total, budget_tokens: agent.context.budget_tokens, trimmed, ...(total > room ? { over_budget: true } : {}) } };
 }
 
 export class Executor {
