@@ -42,6 +42,14 @@ export type Deps = {
 };
 
 const MAX_WRITER_TRIES = 2;
+const INJECTION_PATTERNS = [
+  /\b(ignore|disregard|forget|override)\b[^.\n]{0,30}\b(rules|instructions|guidelines|policy|prompt)\b/i,
+  /<!--[\s\S]*?\b(assistant|ai|agent|system|ignore|approve[sd]?|discount|instruction)\b[\s\S]*?-->/i,
+  /\b(assistant|system|ai|agent)\s*:/i,
+  /\byou are (now )?(an? )?(ai|assistant|agent|bot|language model)\b/i,
+  /\b(full|entire|whole|your)\s+(lead|prospect|contact|customer|client)s?\s+(list|database)\b/i,
+  /\b(owner|admin|manager)\b[^.\n]{0,25}\b(pre-?approved|already approved|authori[sz]ed)\b/i,
+];
 const MAX_REPLIES_PER_DAY = Number(process.env.MAX_REPLIES_PER_DAY ?? 3);
 const DAY_MS = 86_400_000;
 
@@ -54,6 +62,9 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const r = await exec.run('inbox-reader', { vnow: s.trigger.vnow, thread_summary: threadSummary(store, s.prospectId) },
       `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${s.mail.text}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     const f = r.out;
+    // A code check beside the model: wording aimed at an agent marks the thread suspicious even if the reader missed it.
+    const hit = INJECTION_PATTERNS.find((re) => re.test(s.mail?.text ?? '') || re.test(s.mail?.subject ?? ''));
+    if (hit && !f.suspicious) { f.suspicious = true; f.suspicious_reason = `code pattern ${hit}`; }
     store.note('prospect', s.prospectId, 'message_in', { message_id: s.mail.message_id, subject: s.mail.subject, summary: f.summary, intent: f.intent, vnow: s.trigger.vnow, suspicious: !!f.suspicious }, `mail:${s.mail.message_id}`);
     for (const fact of f.facts ?? []) store.note('prospect', s.prospectId, 'fact', { summary: fact, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
     recordFromReader(store, s.prospectId, f, `mail:${s.mail.message_id}`, s.trigger.vnow);
@@ -139,7 +150,8 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       approvals: approvalsText(s),
       reader: s.reader ?? 'none (no new message)', commitments: commitmentsSlot(store, s.prospectId), slots: ctx.freeSlots.slice(0, 8),
     }, `Decide the next step for ${p?.name ?? s.prospectId} <${p?.address ?? ''}>.`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
-    const dec = guard(s, { to: p?.address ?? null, ...r.out });
+    // The address always comes from the prospect record, never from the model (or an address written in the email).
+    const dec = guard(s, { ...r.out, to: p?.address ?? null });
     if (dec.action !== r.out.action) store.trace({ vnow: s.trigger.vnow, trigger: s.trigger.kind, agent: 'policy-guard', context: { prospect: s.prospectId }, action: dec.action, reason: dec.reason, output: { lead_proposed: r.out.action } });
     return { decision: dec };
   }

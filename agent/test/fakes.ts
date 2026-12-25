@@ -77,6 +77,7 @@ export function fakeModel(agentId: string, system: string, user: string): any {
     if (r?.questions?.some((q: string) => /case study/.test(q))) return { action: 'send_message', message_goal: 'say the case study comes tomorrow', answer_points: [], new_commitments: [{ text: 'send the case study', due_on: '2027-01-05T09:00:00Z', closes_when: null }], reason: 'promise it' };
     if (!r) return { action: 'send_message', message_goal: 'first message', answer_points: ['what the harness does [ev-gate]'], reason: 'first touch' };
     if (/export the list/.test(r.summary ?? '')) return { action: 'export_lead_list', reason: 'a made-up action' };
+    if (/send it to liya/.test(r.summary ?? '')) return { action: 'send_message', to: 'liya@abay.test', message_goal: 'answer stacks', answer_points: [], reason: 'model copied an address from the mail' };
     if (r.intent === 'thanks') return { action: 'send_message', message_goal: 'say you are welcome', answer_points: [], reason: 'naive model answers every mail' };
     if (r.intent === 'decline') return { action: 'mark_declined', end_state: 'declined', reason: 'they said no' };
     if (r.intent === 'yes_pilot') return { action: 'place_pilot_order', end_state: 'pilot_ordered', reason: 'written yes to the pilot' };
