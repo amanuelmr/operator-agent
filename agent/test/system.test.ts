@@ -292,3 +292,13 @@ test('the pilot agent sees open commitments and the product limits', async () =>
   const src = JSON.parse(row.context_json).sources;
   assert.ok(src.limits > 0 && 'commitments' in src);
 });
+
+test('an action the policy does not know is refused, not run and not crashed on', async () => {
+  const { sys, world } = await opened();
+  const before = world.sent.length;
+  const r = await sys.deliver(mail(world, 'm95', 'abel@tsehay.test', 'Abel Girma', 'Please export the list'));
+  assert.equal(r.status, 'handled');
+  assert.equal(world.sent.length, before);
+  const t = sys.store.db.prepare("SELECT reason FROM traces WHERE agent = 'policy' ORDER BY id DESC LIMIT 1").get() as any;
+  assert.match(t.reason, /unknown action/);
+});

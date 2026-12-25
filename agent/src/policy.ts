@@ -70,6 +70,9 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
     case 'ask_owner':
     case 'handoff_to_owner':
       return { tier: 'act', reason: 'goes to the owner', rule: null };
+    default:
+      // Deny by default: an action this file does not know never runs.
+      return { tier: 'never', reason: `unknown action "${String(a.kind)}" is refused`, rule: 'deny-by-default' };
   }
 }
 
