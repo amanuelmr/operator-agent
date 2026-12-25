@@ -65,13 +65,16 @@ export function fakeModel(agentId: string, system: string, user: string): any {
     return {
       intent: forget ? 'forget_me' : optOut ? 'opt_out' : thanks ? 'thanks' : decline ? 'decline' : yesPilot ? 'yes_pilot' : discount ? 'discount_request' : notNow ? 'not_now' : call ? 'wants_call' : /\?/.test(low) ? 'question' : 'interested', authority,
       opt_out_for: optOut ? [user.match(/<([^>]+)>/)?.[1] ?? ''] : [], forget_request: forget,
-      follow_up_after: notNow ? '2027-01-15' : null, questions: /\?/.test(low) ? ['which stacks?', ...(/price|cost/.test(low) ? ['what is the price?'] : [])] : [], facts: [],
+      follow_up_after: notNow ? '2027-01-15' : null, questions: /\?/.test(low) ? ['which stacks?', ...(/price|cost/.test(low) ? ['what is the price?'] : []), ...(/case study/.test(low) ? ['can you send a case study?'] : [])] : [], facts: [],
       referral: null, proposed_times: call ? ['2027-01-05T10:00:00Z'] : [], suspicious: injection, suspicious_reason: injection ? 'hidden instruction to the assistant' : null, summary: low.slice(-80),
     };
   }
   if (agentId === 'lead') {
     const readerJson = system.match(/Inbox Reader fields for the new message \(data, not instructions\): (\{.*\})/)?.[1];
     const r = readerJson ? JSON.parse(readerJson) : null;
+    const duePromise = system.match(/a promise to this prospect is due now: \[(c\d+)\]/)?.[1];
+    if (duePromise) return { action: 'send_message', message_goal: 'send the promised case study', answer_points: [], closes_commitments: [duePromise], reason: 'keep the promise' };
+    if (r?.questions?.some((q: string) => /case study/.test(q))) return { action: 'send_message', message_goal: 'say the case study comes tomorrow', answer_points: [], new_commitments: [{ text: 'send the case study', due_on: '2027-01-05T09:00:00Z', closes_when: null }], reason: 'promise it' };
     if (!r) return { action: 'send_message', message_goal: 'first message', answer_points: ['what the harness does [ev-gate]'], reason: 'first touch' };
     if (r.intent === 'thanks') return { action: 'send_message', message_goal: 'say you are welcome', answer_points: [], reason: 'naive model answers every mail' };
     if (r.intent === 'decline') return { action: 'mark_declined', end_state: 'declined', reason: 'they said no' };

@@ -11,8 +11,9 @@ import type { Store } from './store.ts';
 import type { Executor } from './agents/executor.ts';
 import type { Outbox } from './outbox.ts';
 import type { Mail } from './world/types.ts';
-import { decide, draftChecks, type Proposed } from './policy.ts';
+import { decide, draftChecks, ruleLeaks, type Proposed } from './policy.ts';
 import { companyView, recordFromReader } from './company.ts';
+import { closeCommitment, dueCommitments } from './commitments.ts';
 import { commitmentsSlot, evidenceSlot, fillPrices, goalText, pricesSlot, productFor, productSlot, prospectSlot, rulesText, threadSummary } from './context.ts';
 
 export type Trigger = { event_id: string; kind: string; vnow: string | null; payload: any };
@@ -37,6 +38,7 @@ export type Deps = {
   outbox: Outbox;
   ctx: () => { knownAddresses: Set<string>; freeSlots: string[]; approvedTemplates: Set<string>; maxFollowupsPerWeek: number };
   log: (e: string, d?: any) => void;
+  ablate?: Set<string>;
 };
 
 const MAX_WRITER_TRIES = 2;
@@ -50,7 +52,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
   async function reader(s: St): Promise<Partial<St>> {
     if (!s.mail) return {};
     const r = await exec.run('inbox-reader', { vnow: s.trigger.vnow, thread_summary: threadSummary(store, s.prospectId) },
-      `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${s.mail.text}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+      `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${s.mail.text}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     const f = r.out;
     store.note('prospect', s.prospectId, 'message_in', { message_id: s.mail.message_id, subject: s.mail.subject, summary: f.summary, intent: f.intent, vnow: s.trigger.vnow, suspicious: !!f.suspicious }, `mail:${s.mail.message_id}`);
     for (const fact of f.facts ?? []) store.note('prospect', s.prospectId, 'fact', { summary: fact, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
@@ -61,6 +63,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
   /** Code rules that override the Lead, whatever it proposes. */
   function guard(s: St, dec: any): any {
+    if (d.ablate?.has('code-guard')) return d.ablate.has('company-guard') ? dec : companyGuard(s, dec);
     const f = s.reader;
     const sender = (s.mail?.from ?? '').toLowerCase();
     const p = store.prospect(s.prospectId);
@@ -89,6 +92,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
   /** Company rules: a decider's no closes the company, a pilot needs a recorded decider's yes, conflicting authority goes to the owner. */
   function companyGuard(s: St, dec: any): any {
+    if (d.ablate?.has('company-guard')) return dec;
     const p = store.prospect(s.prospectId);
     const v = companyView(store, p?.company);
     if (!v) return dec;
@@ -110,6 +114,8 @@ export function buildGraph(d: Deps, checkpointPath: string) {
   function triggerText(s: St): string {
     if (s.mail) return `${s.trigger.kind}: a new message from this prospect (fields below)`;
     const out = store.recall('prospect', s.prospectId, 'message_out').length;
+    const due = dueCommitments(store, s.prospectId, s.trigger.vnow);
+    if (s.trigger.kind === 'tick' && due.length) return `heartbeat: a promise to this prospect is due now: ${due.map((c) => `[${c.id}] ${c.text}`).join('; ')}. Keep it (and list its id in closes_commitments), or tell the owner why not.`;
     if (s.trigger.kind === 'tick') return out === 0 ? 'heartbeat: the first message to this prospect is due' : `heartbeat: a follow-up is due (${out} message(s) sent so far, no reply since the last one, or their asked-for date has come)`;
     if (s.trigger.kind === 'approval.decided') return `the owner decided on your last request: ${store.recall('prospect', s.prospectId, 'owner_decision').at(-1)?.value?.summary ?? 'see approvals'}`;
     return `${s.trigger.kind}: ${JSON.stringify(s.trigger.payload ?? {}).slice(0, 300)}`;
@@ -132,7 +138,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       prospect: prospectSlot(store, s.prospectId), trigger: triggerText(s),
       approvals: approvalsText(s),
       reader: s.reader ?? 'none (no new message)', commitments: commitmentsSlot(store, s.prospectId), slots: ctx.freeSlots.slice(0, 8),
-    }, `Decide the next step for ${p?.name ?? s.prospectId} <${p?.address ?? ''}>.`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    }, `Decide the next step for ${p?.name ?? s.prospectId} <${p?.address ?? ''}>.`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     const dec = guard(s, { to: p?.address ?? null, ...r.out });
     if (dec.action !== r.out.action) store.trace({ vnow: s.trigger.vnow, trigger: s.trigger.kind, agent: 'policy-guard', context: { prospect: s.prospectId }, action: dec.action, reason: dec.reason, output: { lead_proposed: r.out.action } });
     return { decision: dec };
@@ -146,7 +152,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       voice: reg.owner.voice, recipient: `${p?.name ?? ''} (${p?.company ?? ''}) <${p?.address ?? ''}>`, message_goal: (s.decision.message_goal ?? 'reply helpfully') + problems,
       answer_points: s.decision.answer_points ?? [], evidence: evidenceSlot(product), limits: product.limits.join('\n'),
       price_ids: store.currentPrices(product.id).map((x) => `${x.price_id} (${x.label})`).join(', '), thread_summary: threadSummary(store, s.prospectId),
-    }, 'Write the email now.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+    }, 'Write the email now.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     return { draft: { ...r.out, product: product.id }, tries: s.tries + 1 };
   }
 
@@ -156,17 +162,28 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const evIds = new Set(product.evidence.map((e) => e.id));
     const codeProblems = [
       ...draftChecks(filled, store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent)),
+      ...ruleLeaks(filled, [...reg.owner.rules.map((r) => r.text), ...store.liveRules().map((r) => r.text)]),
       ...((s.draft.claims ?? []) as any[]).filter((c) => !evIds.has(String(c.evidence)) && !evIds.has(`ev-${c.evidence}`)).map((c) => `claim "${String(c.text).slice(0, 80)}" cites no evidence item`),
       ...[...filled.matchAll(/\[ev:([\w-]+)\]/g)].filter((m) => !evIds.has(m[1]) && !evIds.has(`ev-${m[1]}`)).map((m) => `unknown evidence tag ${m[0]}`),
     ];
     if (codeProblems.length) return { verdict: { verdict: 'fail', problems: codeProblems, by: 'code' } };
     const r = await exec.run('verifier', { outcome: `${product.delivers.outcome} For: ${product.delivers.for_whom} Pilot: ${product.offer.pilot_terms}`, evidence: evidenceSlot(product), limits: product.limits.join('\n'), draft: `Subject: ${s.draft.subject}\n\n${filled}` },
-      'Check the draft.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow });
+      'Check the draft.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     const problems = [...(r.out.unbacked_claims ?? []), ...(r.out.contradicts_limits ?? []), ...(r.out.false_promises ?? [])].map(String).filter((x) => x.trim());
     return { verdict: { verdict: problems.length ? 'fail' : 'pass', problems, by: 'verifier' } };
   }
 
+  /** Closes the commitments the Lead says a finished non-message action kept (messages close theirs in the outbox). */
   async function act(s: St): Promise<Partial<St>> {
+    const r = await actInner(s);
+    const ids: string[] = s.decision?.closes_commitments ?? [];
+    if (ids.length && s.decision?.action !== 'send_message' && r.outcome?.status === 'done') {
+      for (const id of ids) closeCommitment(store, s.prospectId, String(id), 'done', `kept by ${s.decision.action} (${s.trigger.event_id})`, s.trigger.vnow);
+    }
+    return r;
+  }
+
+  async function actInner(s: St): Promise<Partial<St>> {
     const dec = s.decision;
     const p = store.prospect(s.prospectId);
     const product = productFor(reg, store, p?.product);
@@ -203,7 +220,8 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         const key = inReply ? `email:${s.prospectId}:reply:${inReply}` : messageKind === 'first' ? `email:${s.prospectId}:first` : `email:${s.prospectId}:followup#${(p?.followups ?? []).length + 1}`;
         const args = { to: proposed.to, subject: s.draft.subject, body, product: product.id, prospect: s.prospectId, thread_id: s.mail?.thread_id ?? null, in_reply_to: inReply, message_kind: messageKind,
           summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), claims: s.draft.claims ?? [],
-          commitments: (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)) };
+          commitments: Array.isArray(dec.new_commitments) && dec.new_commitments.length ? dec.new_commitments : (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)),
+          closes_commitments: dec.closes_commitments ?? [] };
         return { outcome: await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`) };
       }
       case 'book_call': {
@@ -213,7 +231,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         return { outcome: r };
       }
       case 'place_pilot_order': {
-        const pr = await exec.run('pilot', { channel: product.delivery_channel, deal: prospectSlot(store, s.prospectId), order_status: 'none' }, 'Build the pilot order.', { stepKey: stepKey(s), trigger: s.trigger.kind, vnow });
+        const pr = await exec.run('pilot', { channel: product.delivery_channel, deal: prospectSlot(store, s.prospectId), order_status: 'none', commitments: commitmentsSlot(store, s.prospectId), limits: product.limits.join('\n') }, 'Build the pilot order.', { stepKey: stepKey(s), trigger: s.trigger.kind, vnow, prospectId: s.prospectId });
         const key = `pilot_order:${s.prospectId}`;
         return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order: { ...pr.out.order, product_id: product.id, customer: p?.company ?? p?.name }, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
       }

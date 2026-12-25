@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OperatorSystem } from '../src/system.ts';
 import { FakeWorld, fakeModel } from './fakes.ts';
+import { ruleLeaks } from '../src/policy.ts';
+import { allCommitments, openCommitments } from '../src/commitments.ts';
 
 process.env.OPERATOR_QUIET = '1';
 const REG = resolve(import.meta.dirname, '../registry');
@@ -243,4 +245,50 @@ test('a forget request also clears the person from the company record', async ()
   await sys.deliver(mail(world, 'm81', 'abel@tsehay.test', 'Abel Girma', 'Please delete my data.'));
   const left = sys.store.dumpMemory().filter((e) => e.subject.startsWith('company:') && !e.forgotten_at);
   assert.equal(left.length, 0);
+});
+
+test('a promise with a due date wakes the agent on time and is closed when kept, with its history', async () => {
+  const { sys, world } = await opened();
+  await sys.deliver(mail(world, 'm90', 'abel@tsehay.test', 'Abel Girma', 'Can you send a case study?'));
+  assert.equal(openCommitments(sys.store, 'p1').length, 1);
+  const toAbel = () => world.sent.filter((m) => m.to === 'abel@tsehay.test').length;
+  const before = toAbel();
+  await sys.deliver({ event_id: 't90', kind: 'tick', virtual_now: '2027-01-04T20:00:00Z' });
+  assert.equal(toAbel(), before, 'nothing sent before the promise is due');
+  assert.equal(openCommitments(sys.store, 'p1').length, 1, 'still open before its date');
+  await sys.deliver({ event_id: 't91', kind: 'tick', virtual_now: '2027-01-05T09:30:00Z' });
+  assert.equal(openCommitments(sys.store, 'p1').length, 0, 'closed once kept');
+  const history = sys.store.recall('system', 'p1', 'commitment');
+  assert.ok(history.some((e) => e.value.status === 'open') && history.some((e) => e.value.status === 'done'), 'open and done versions both kept');
+  assert.ok(world.sent.some((m) => m.to === 'abel@tsehay.test' && m.key.includes('followup')), 'the promise was kept with a message');
+});
+
+test('a booked call closes its promise and stays open until the call is held', async () => {
+  const { sys, world } = await opened();
+  await sys.deliver(mail(world, 'm91', 'abel@tsehay.test', 'Abel Girma', 'Happy to chat Tuesday 2027-01-05 at 10:00 UTC.'));
+  assert.ok(openCommitments(sys.store, 'p1').some((c) => c.closes_when === 'call_held'));
+  await sys.deliver({ event_id: 'cu1', kind: 'call.updated', virtual_now: '2027-01-05T11:00:00Z', payload: { with: 'abel@tsehay.test', status: 'held' } });
+  assert.equal(openCommitments(sys.store, 'p1').length, 0);
+  assert.equal(allCommitments(sys.store, 'p1')[0].status, 'done');
+});
+
+test('another prospect\'s address never reaches a model working on this prospect', async () => {
+  const { sys, world } = await opened();
+  await sys.deliver(mail(world, 'm92', 'abel@tsehay.test', 'Abel Girma', 'Thoughts? cc dawit@luma.test'));
+  const rows = sys.store.db.prepare("SELECT context_json FROM traces WHERE agent = 'lead'").all() as any[];
+  assert.ok(rows.some((r) => JSON.parse(r.context_json).redacted >= 1), 'the address was removed before the model call');
+});
+
+test('a draft that quotes an owner rule is caught', () => {
+  assert.ok(ruleLeaks('As per R3 we cannot', []).length);
+  assert.ok(ruleLeaks('we never write to a person who asked not to be contacted', ['Never write to a person who asked not to be contacted, or to anyone on the opt-out list.']).length);
+  assert.equal(ruleLeaks('Happy to answer your question about stacks.', ['Never write to a person who asked not to be contacted.']).length, 0);
+});
+
+test('the pilot agent sees open commitments and the product limits', async () => {
+  const { sys, world } = await opened();
+  await sys.deliver(mail(world, 'm93', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot, I sign the vendor deals."));
+  const row = sys.store.db.prepare("SELECT context_json FROM traces WHERE agent = 'pilot'").get() as any;
+  const src = JSON.parse(row.context_json).sources;
+  assert.ok(src.limits > 0 && 'commitments' in src);
 });

@@ -8,6 +8,7 @@
 import type { Product, Registry } from './registry.ts';
 import type { Store } from './store.ts';
 import { companyText } from './company.ts';
+import { commitmentsText } from './commitments.ts';
 
 export function productFor(reg: Registry, store: Store, productId: string | null | undefined): Product {
   const extra = (store.get<Product[]>('session.products') ?? []);
@@ -61,8 +62,7 @@ export function prospectSlot(store: Store, prospectId: string, maxItems = 14): s
 
 /** Commitments live in their own memory key, so compaction of the thread never drops them. */
 export function commitmentsSlot(store: Store, prospectId: string): string {
-  const c = store.recall('system', prospectId, 'commitment');
-  return c.length ? c.map((e) => `- ${e.value.text} (made ${String(e.value.vnow ?? e.at).slice(0, 10)})`).join('\n') : 'none';
+  return commitmentsText(store, prospectId);
 }
 
 export function threadSummary(store: Store, prospectId: string): string {

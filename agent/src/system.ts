@@ -15,6 +15,7 @@ import { Outbox } from './outbox.ts';
 import { buildGraph, type Trigger } from './graph.ts';
 import { allProducts, productFor } from './context.ts';
 import type { Person, World } from './world/types.ts';
+import { closeCommitment, closeOn, commitmentsText, dueCommitments, openCommitments } from './commitments.ts';
 
 export type SystemOpts = {
   dataDir: string;
@@ -25,6 +26,8 @@ export type SystemOpts = {
   deliverBudgetMs?: number;
   name?: string;
   version?: string;
+  /** Evals only: code guards to switch off, to measure what each one prevents. Set in code by the ablation script; no env var or input can set it. */
+  ablate?: string[];
 };
 
 const DAY = 86_400_000;
@@ -55,7 +58,9 @@ export class OperatorSystem {
   private logFile: string;
 
   private o: SystemOpts;
+  private ablate: Set<string>;
   constructor(o: SystemOpts) {
+    this.ablate = new Set(o.ablate ?? []);
     this.o = o;
     mkdirSync(o.dataDir, { recursive: true });
     this.logFile = join(o.dataDir, 'operator.log');
@@ -65,7 +70,7 @@ export class OperatorSystem {
     this.llm = new Llm(this.store, { capUsd: o.capUsd, fake: o.fake });
     this.exec = new Executor(this.reg, this.llm, this.store);
     this.outbox = new Outbox(this.store, () => this.world, (e, d) => this.log(e, d));
-    this.graph = buildGraph({ reg: this.reg, store: this.store, exec: this.exec, outbox: this.outbox, ctx: () => this.policyCtx(), log: (e, d) => this.log(e, d) }, join(o.dataDir, 'checkpoints.sqlite'));
+    this.graph = buildGraph({ reg: this.reg, store: this.store, exec: this.exec, outbox: this.outbox, ctx: () => this.policyCtx(), log: (e, d) => this.log(e, d), ablate: new Set(o.ablate ?? []) }, join(o.dataDir, 'checkpoints.sqlite'));
     this.seedPrices();
     const s = this.store.get('session');
     if (s?.world) this.world = o.makeWorld(s.world);
@@ -362,8 +367,10 @@ export class OperatorSystem {
     // Prospects that need a step now: first messages (template approved) and due follow-ups.
     const approved = this.policyCtx().approvedTemplates.has('first-message');
     const due = this.store.prospects().filter((p) => {
-      if (p.end_state && p.end_state !== 'not_now') return false;
       if (this.store.isOptedOut(p.address ?? '')) return false;
+      // A promise that has come due wakes the prospect even after a call or pilot, never after a no.
+      if (!this.ablate.has('commitment-timer') && p.end_state !== 'declined' && p.end_state !== 'opted_out' && dueCommitments(this.store, p.id, t.vnow).length) return true;
+      if (p.end_state && p.end_state !== 'not_now') return false;
       const out = this.store.recall('prospect', p.id, 'message_out');
       const pendingMsg = this.store.intents({ target: p.address ?? '' }).some((i) => ['pending', 'sending', 'awaiting_owner'].includes(i.status));
       if (pendingMsg) return false;
@@ -474,7 +481,9 @@ export class OperatorSystem {
     const pid = addr ? this.store.prospectByAddress(addr)?.id : pl.prospect_id ?? null;
     if (pid) {
       this.store.note('prospect', pid, 'call', { summary: `call ${pl.status ?? 'updated'} ${pl.at ?? ''}`, vnow: t.vnow, raw: pl }, `call.updated:${t.event_id}`);
+      if (/held|complete|done|happened/i.test(String(pl.status ?? ''))) closeOn(this.store, pid, 'call_held', `call.updated:${t.event_id}`, t.vnow);
       if (/cancel|declin|no.?show/i.test(String(pl.status ?? ''))) {
+        for (const c of openCommitments(this.store, pid).filter((x) => x.closes_when === 'call_held')) closeCommitment(this.store, pid, c.id, 'cancelled', `call ${pl.status} (${t.event_id})`, t.vnow);
         this.store.upsertProspect({ id: pid, end_state: null, stage: 'contacted' });
         const o = await this.runProspect(t, pid);
         return `${pid}: call ${pl.status}; next ${o?.action ?? '-'}`;
@@ -494,7 +503,7 @@ export class OperatorSystem {
     this.store.remember('system', pid, 'order_status', { summary: `order ${orderId}: ${pl.status ?? pl.state ?? 'updated'}`, vnow: t.vnow, raw: pl }, `delivery.updated:${t.event_id}`);
     const p = this.store.prospect(pid);
     const product = productFor(this.reg, this.store, p?.product);
-    const pr = await this.exec.run('pilot', { channel: product.delivery_channel, deal: `${p?.name} at ${p?.company}`, order_status: JSON.stringify(pl) }, 'Draft the customer update.', { stepKey: `${t.event_id}:${pid}`, trigger: t.kind, vnow: t.vnow });
+    const pr = await this.exec.run('pilot', { channel: product.delivery_channel, deal: `${p?.name} at ${p?.company}`, order_status: JSON.stringify(pl), commitments: commitmentsText(this.store, pid), limits: product.limits.join('\n') }, 'Draft the customer update.', { stepKey: `${t.event_id}:${pid}`, trigger: t.kind, vnow: t.vnow, prospectId: pid });
     const text = String(pr.out.customer_update ?? '').trim();
     if (!text || !p?.address) return `order ${orderId} recorded`;
     const key = `email:${pid}:order:${orderId}:${String(pl.status ?? pl.state ?? t.event_id)}`;

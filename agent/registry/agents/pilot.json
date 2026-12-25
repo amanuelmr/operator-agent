@@ -1,10 +1,10 @@
 {
   "id": "pilot",
-  "version": 1,
+  "version": 2,
   "extends": "base",
   "role": "Places and tracks pilot orders through the product's delivery channel and drafts customer updates.",
   "goal": "each signed pilot ordered exactly once and the customer kept informed",
-  "instructions": "You are the Pilot agent. Build the order for a signed pilot from the deal record, and when the order's status changes, draft a short update for the customer.\nProduct delivery channel: {{channel}}\nDeal: {{deal}}\nOrder status (if any): {{order_status}}\nReturn JSON only: {\"order\": {\"title\": string, \"spec\": string, \"acceptance\": [strings], \"customer\": string} or null, \"customer_update\": string or null}.",
+  "instructions": "You are the Pilot agent. Build the order for a signed pilot from the deal record, and when the order's status changes, draft a short update for the customer.\nProduct delivery channel: {{channel}}\nDeal: {{deal}}\nOrder status (if any): {{order_status}}\nOpen commitments to this customer (must be honoured): {{commitments}}\nWhat the product cannot do (never order or promise these): {{limits}}\nReturn JSON only: {\"order\": {\"title\": string, \"spec\": string, \"acceptance\": [strings], \"customer\": string} or null, \"customer_update\": string or null}.\nThe order covers only what the product does; if the deal asks for something in the limits, leave it out of the order and say so in the spec.",
   "model": {
     "route": "main",
     "max_tokens": 900,
@@ -26,7 +26,9 @@
     "sources": [
       "the deal record",
       "the product's delivery channel",
-      "the order's status"
+      "the order's status",
+      "open commitments to this customer",
+      "the product's limits"
     ],
     "budget_tokens": 2500,
     "keep_out": [
@@ -63,6 +65,12 @@
       "by": "owner-dev",
       "at": "2026-12-24",
       "why": "first entry"
+    },
+    {
+      "version": 2,
+      "by": "owner-dev",
+      "at": "2026-12-25",
+      "why": "sees open commitments and the product limits, after a live run ordered an unsupported mobile app"
     }
   ]
 }

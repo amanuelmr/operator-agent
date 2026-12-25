@@ -8,6 +8,7 @@ import type { Store, Intent } from './store.ts';
 import type { World } from './world/types.ts';
 import { fillPrices } from './context.ts';
 import { draftChecks } from './policy.ts';
+import { addCommitment, closeCommitment, closeOn } from './commitments.ts';
 
 export type ExecResult = { status: Intent['status']; detail?: any };
 
@@ -92,10 +93,20 @@ export class Outbox {
         const p = this.store.prospect(a.prospect);
         this.store.upsertProspect({ id: a.prospect, followups: [...(p?.followups ?? []), i.vnow ?? new Date().toISOString()] });
       }
-      for (const c of a.commitments ?? []) this.store.note('system', a.prospect, 'commitment', { text: c, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+      if (a.prospect) {
+        for (const c of a.commitments ?? []) addCommitment(this.store, a.prospect, typeof c === 'string' ? { text: c } : c, `outbox:${i.key}`, i.vnow);
+        for (const id of a.closes_commitments ?? []) closeCommitment(this.store, a.prospect, String(id), 'done', `kept in ${i.key}`, i.vnow);
+        closeOn(this.store, a.prospect, 'message_sent', `kept in ${i.key}`, i.vnow);
+      }
     }
-    if (i.kind === 'call') this.store.note('system', a.prospect, 'commitment', { text: `call booked at ${a.at}`, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
-    if (i.kind === 'pilot_order') this.store.remember('system', a.prospect, 'pilot_order', { order_id: r.order_id, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+    if (i.kind === 'call' && a.prospect) {
+      closeOn(this.store, a.prospect, 'call_booked', `kept in ${i.key}`, i.vnow);
+      addCommitment(this.store, a.prospect, { text: `hold the call booked at ${a.at}`, closes_when: 'call_held' }, `outbox:${i.key}`, i.vnow);
+    }
+    if (i.kind === 'pilot_order') {
+      this.store.remember('system', a.prospect, 'pilot_order', { order_id: r.order_id, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);
+      closeOn(this.store, a.prospect, 'pilot_ordered', `kept in ${i.key}`, i.vnow);
+    }
     if (i.kind === 'approval' && r.approval_id) this.store.putApproval(String(r.approval_id), a.for_intent ?? i.key);
   }
 
