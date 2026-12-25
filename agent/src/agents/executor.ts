@@ -7,9 +7,9 @@ import type { Agent, Registry } from '../registry.ts';
 import type { Llm } from '../llm.ts';
 import type { Store } from '../store.ts';
 
-export type RunOpts = { stepKey: string; trigger: string; vnow?: string | null; runId?: string | null };
+export type RunOpts = { stepKey: string; trigger: string; vnow?: string | null; runId?: string | null; prospectId?: string | null };
 export type AgentRun = { out: any; model: string; cost_usd: number; tokens_in: number; tokens_out: number; replayed: boolean; context: ContextRecord };
-export type ContextRecord = { sources: Record<string, number>; total_tokens: number; budget_tokens: number; trimmed: string[] };
+export type ContextRecord = { sources: Record<string, number>; total_tokens: number; budget_tokens: number; trimmed: string[]; redacted?: number };
 
 const tok = (s: string) => Math.ceil(s.length / 4);
 
@@ -67,7 +67,17 @@ export class Executor {
     if (agent.model.cost_per_day_usd > 0 && this.spentToday(agentId) >= agent.model.cost_per_day_usd) {
       throw new Error(`agent ${agentId} reached its daily cost cap $${agent.model.cost_per_day_usd}`);
     }
-    const { text, ctx } = fill(agent, slots);
+    const filled = fill(agent, slots);
+    const ctx = filled.ctx;
+    // Keep-out in code: another prospect's address never reaches a model working on this prospect.
+    let text = filled.text;
+    if (o.prospectId) {
+      const self = String(this.store.prospect(o.prospectId)?.address ?? '').toLowerCase();
+      const others = this.store.prospects().map((p) => String(p.address ?? '').toLowerCase()).filter((a) => a && a !== self);
+      let n = 0;
+      for (const a of others) text = text.replace(new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => (n++, '[another prospect: removed]'));
+      if (n) ctx.redacted = n;
+    }
     const res = await this.llm.json({ route: agent.model.route, agentId, system: text, user: input, maxTokens: agent.model.max_tokens, stepKey: `${o.stepKey}:${agentId}`, reasoning: agent.model.reasoning });
     const out = res.json ?? {};
     const missing = Object.keys(agent.output).filter((k) => !(k in out));

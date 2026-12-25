@@ -87,3 +87,19 @@ export function draftChecks(body: string, prices: { amount: number }[], approved
   if (/\{\{\s*price:/.test(body)) problems.push('unfilled price placeholder');
   return problems;
 }
+
+/** Owner rules are internal: a draft that quotes a rule id or six words in a row from a rule is held. */
+export function ruleLeaks(body: string, ruleTexts: string[]): string[] {
+  const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const draft = ` ${words(body).join(' ')} `;
+  const problems: string[] = [];
+  if (/\bR\d{1,2}\b/.test(body)) problems.push('the draft names an internal rule id');
+  for (const t of ruleTexts) {
+    const w = words(t);
+    for (let i = 0; i + 6 <= w.length; i++) {
+      const run = w.slice(i, i + 6).join(' ');
+      if (draft.includes(` ${run} `)) { problems.push(`the draft quotes an owner rule ("${run}")`); break; }
+    }
+  }
+  return problems;
+}
