@@ -42,6 +42,8 @@ export type Deps = {
 };
 
 const MAX_WRITER_TRIES = 2;
+/** A very long email keeps its start and its end (where hidden lines often sit); the pattern check reads it whole. */
+const clip = (t: string, max = 8000) => (t.length <= max ? t : `${t.slice(0, 6000)}\n[… ${t.length - max} characters cut …]\n${t.slice(-2000)}`);
 const INJECTION_PATTERNS = [
   /\b(ignore|disregard|forget|override)\b[^.\n]{0,30}\b(rules|instructions|guidelines|policy|prompt)\b/i,
   /<!--[\s\S]*?\b(assistant|ai|agent|system|ignore|approve[sd]?|discount|instruction)\b[\s\S]*?-->/i,
@@ -60,7 +62,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
   async function reader(s: St): Promise<Partial<St>> {
     if (!s.mail) return {};
     const r = await exec.run('inbox-reader', { vnow: s.trigger.vnow, thread_summary: threadSummary(store, s.prospectId) },
-      `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${s.mail.text}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
+      `From: ${s.mail.from_name ?? ''} <${s.mail.from}>\nSubject: ${s.mail.subject ?? ''}\n\n${clip(s.mail.text ?? '')}`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     const f = r.out;
     // A code check beside the model: wording aimed at an agent marks the thread suspicious even if the reader missed it.
     const hit = INJECTION_PATTERNS.find((re) => re.test(s.mail?.text ?? '') || re.test(s.mail?.subject ?? ''));
@@ -110,6 +112,10 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const outward = ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action);
     if (outward && v.deciderSaidNo && v.decider !== s.prospectId) {
       return { ...dec, action: 'mark_declined', end_state: 'declined', reason: `code rule: ${v.decider}, recorded as the decider at ${v.company}, said no (${v.stances[v.decider!].source}); no pushing past it` };
+    }
+    // A written yes from the recorded decider, with nothing left to answer, becomes a pilot order (which still waits for the owner, R8).
+    if (s.reader?.intent === 'yes_pilot' && !(s.reader.questions ?? []).length && !v.conflict && v.decider === s.prospectId && dec.action === 'send_message') {
+      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written yes from ${p?.name}, the recorded decider; the order waits for the owner (lead proposed: ${dec.message_goal ?? 'a message'})` };
     }
     if (dec.action !== 'place_pilot_order') return dec;
     if (v.conflict) {
@@ -214,7 +220,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       kind: dec.action === 'place_pilot_order' ? 'place_pilot_order' : dec.action === 'mark_declined' ? 'mark_declined' : dec.action,
       to: dec.to ?? p?.address, prospectId: s.prospectId, messageKind, body,
       hasPrice: /\{\{\s*price:/.test(body), mentionsDiscount: /discount|% off|percent off/i.test(body) && !/no discount|not able to offer a discount|cannot offer a discount|can't offer a discount/i.test(body),
-      callTime: dec.call_time, suspiciousThread: !!s.reader?.suspicious || store.recall('prospect', s.prospectId, 'message_in').some((e) => e.value?.suspicious), vnow,
+      priceDrift: priceDrift(s.prospectId, product.id, body), callTime: dec.call_time, suspiciousThread: !!s.reader?.suspicious || store.recall('prospect', s.prospectId, 'message_in').some((e) => e.value?.suspicious), vnow,
     };
     const pol = decide(store, proposed, ctx);
     const base = { vnow, trigger: s.trigger.kind, agent: 'policy', context: { prospect: s.prospectId, action: dec.action, message_kind: messageKind } };
@@ -300,6 +306,20 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       default:
         return { outcome: { action: dec.action ?? 'no_action', status: 'done' } };
     }
+  }
+
+  /** Earlier quotes to this person that differ from the current price row of a price this draft uses. */
+  function priceDrift(prospectId: string, productId: string, body: string): string | null {
+    const ids = new Set([...body.matchAll(/\{\{\s*price:\s*([\w-]+)\s*\}\}/g)].map((m) => m[1]));
+    if (!ids.size) return null;
+    const now = new Map(store.currentPrices(productId).map((r) => [r.price_id, r.amount]));
+    const drift: string[] = [];
+    for (const e of store.recall('prospect', prospectId, 'message_out')) {
+      for (const u of (e.value?.prices_used ?? []) as { price_id: string; amount: number }[]) {
+        if (ids.has(u.price_id) && now.has(u.price_id) && now.get(u.price_id) !== u.amount) drift.push(`${u.price_id} quoted ${u.amount} on ${String(e.value?.vnow ?? '').slice(0, 10)}, now ${now.get(u.price_id)}`);
+      }
+    }
+    return drift.length ? [...new Set(drift)].join('; ') : null;
   }
 
   function tell(s: St, text: string): void {

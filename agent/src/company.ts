@@ -62,7 +62,8 @@ export function companyView(store: Store, company: string | null | undefined): C
 export function companyText(store: Store, company: string | null | undefined): string {
   const v = companyView(store, company);
   if (!v) return 'company record: none';
-  const st = Object.entries(v.stances).map(([who, s]) => `${who}=${s.stance}`).join(', ') || 'no stances yet';
-  const auth = v.conflict ? `CONFLICT, several people claimed as decider: ${v.deciders.join(', ')}` : v.decider ? `decider: ${v.decider}` : 'decider: unknown (ask who else is involved in deciding)';
+  const name = (id: string) => (id.startsWith('named:') ? `${id.slice(6)} (not a prospect)` : `${store.prospect(id)?.name ?? id} [${id}]`);
+  const st = Object.entries(v.stances).map(([who, s]) => `${name(who)}: ${s.stance}`).join(', ') || 'no stances yet';
+  const auth = v.conflict ? `CONFLICT, several people claimed as decider: ${v.deciders.map(name).join(', ')}` : v.decider ? `the decider is ${name(v.decider)}` : 'decider: unknown (ask who else is involved in deciding)';
   return `company record (${v.company}): ${st}; ${auth}`;
 }
