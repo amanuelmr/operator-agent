@@ -116,13 +116,9 @@ export class OperatorSystem {
   status() {
     const stopped = !!this.store.get('kill');
     const inflight = [...this.inflight.keys()];
-    const open = this.store.intents({ status: 'pending' }).length + this.store.intents({ status: 'sending' }).length;
     return {
       state: (stopped ? 'stopped' : this.busy > 0 || inflight.length ? 'working' : 'idle') as 'working' | 'idle' | 'stopped' | 'restarting',
-      in_flight: inflight.slice(0, 20),
-      memory_version: this.store.memoryVersion(),
-      open_actions: open,
-      spend_usd: Number(this.llm.spent().toFixed(5)),
+      memory_version: String(this.store.memoryVersion()),
     };
   }
 
@@ -147,6 +143,16 @@ export class OperatorSystem {
     const first = this.store.firstAnswer('start_session', String(input.run_id));
     if (first) return first;
     if (!input?.world?.mcp_url || !input?.world?.operator_token) return this.store.saveAnswer('start_session', String(input.run_id), { accepted: false, message: 'missing world.mcp_url or world.operator_token' });
+    // A different run: archive the previous one and start from a clean store (nothing carries across worlds).
+    const prev = this.store.get<any>('session');
+    if (prev?.run_id && prev.run_id !== input.run_id) {
+      const dir = join(this.o.dataDir, 'runs');
+      mkdirSync(dir, { recursive: true });
+      this.store.resetRun(join(dir, `${String(prev.run_id).replace(/[^\w.-]/g, '_')}.sqlite`));
+      this.world = null;
+      this.seedPrices();
+      this.log('run.archived', { previous: prev.run_id, next: input.run_id });
+    }
     this.store.set('session', { run_id: input.run_id, client_name: input.client_name, world: { mcp_url: input.world.mcp_url, operator_token: input.world.operator_token, expires_at: input.world.expires_at }, virtual_now: input.virtual_now, deadline_at: input.deadline_at ?? null });
     this.store.set('session.goal', input.goal ?? null);
     this.store.set('session.brief', input.brief ?? null);

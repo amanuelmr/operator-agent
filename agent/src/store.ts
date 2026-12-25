@@ -182,6 +182,12 @@ export function openStore(path: string) {
       const r = db.prepare("UPDATE memory SET forgotten_at = ?, value_json = '\"[forgotten]\"', source = source || ' | forgotten: ' || ? WHERE subject LIKE 'company:%' AND forgotten_at IS NULL AND (json_extract(value_json, '$.person') = ? OR json_extract(value_json, '$.decider') = ? OR json_extract(value_json, '$.said_by') = ?)").run(now(), source, person, person, person);
       return Number(r.changes);
     },
+    /** A new run starts clean: copies the database to archivePath, then empties the run's own tables.
+     *  Kept: first answers (calls, events) for idempotency, the model journal (spend cap) and the traces (they carry run_id). */
+    resetRun(archivePath: string): void {
+      db.exec(`VACUUM INTO '${archivePath.replace(/'/g, "''")}'`);
+      for (const t of ['intents', 'memory', 'prices', 'rules', 'opt_outs', 'prospects', 'approvals', 'forecasts', 'kv']) db.exec(`DELETE FROM ${t}`);
+    },
     memoryVersion(): number {
       return Number((db.prepare('SELECT COALESCE(MAX(id), 0) AS v FROM memory').get() as any).v);
     },

@@ -344,3 +344,19 @@ test('a price quoted before the owner changed it is flagged to the owner, never 
   await sys.deliver(at(mail(world, 'm100', 'abel@tsehay.test', 'Abel Girma', 'Can you confirm the price again?'), '2027-01-04T13:00:00Z'));
   assert.ok(world.approvals.some((a) => /quoted 400.*now 450/.test(a.details) && /discount/.test(a.details)));
 });
+
+test('a new run archives the previous one and starts clean', async () => {
+  const { sys, world, dataDir } = make();
+  sys.startSession(START);
+  await sys.bootstrap(START);
+  assert.ok(sys.store.prospects().length > 0);
+  sys.store.optOut('dawit@luma.test', 'Dawit', 'test', null);
+  const next = { ...START, run_id: 'run-2' };
+  assert.equal(sys.startSession(next).accepted, true);
+  assert.equal(sys.store.isOptedOut('dawit@luma.test'), false, 'nothing from the old world carries over');
+  assert.ok(sys.store.currentPrices('delivery-harness').length > 0, 'registry prices seeded again');
+  const { existsSync } = await import('node:fs');
+  assert.ok(existsSync(join(dataDir, 'runs', 'run-1.sqlite')), 'previous run archived');
+  assert.deepEqual(sys.startSession(START), { accepted: true, message: 'session opened; onboarding the brief and the market' }, 'an old run_id still gets its first answer');
+  void world;
+});

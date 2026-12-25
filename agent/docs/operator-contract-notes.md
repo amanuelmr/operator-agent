@@ -10,3 +10,4 @@ Source: "Operator contract v1 (operator@1.0.0): the guide for the Week 3 front d
 - stop (15 s): in {stop_id, reason, virtual_now}; out {stopped, open_actions?}. After stop: no more world writes. Repeat stop_id: first answer.
 - Sim Hours retries once on network error/timeout with the same key. One open operator run per person.
 - World tools: call world.mcp_url with operator_token; names come from tools/list at session start.
+- Found by Check contract (2026-12-25): status passes with {state, memory_version} where memory_version is a STRING. An integer memory_version, or in_flight as a list of strings, or extra fields fail output_schema. in_flight is left out.
