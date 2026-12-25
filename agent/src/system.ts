@@ -177,8 +177,10 @@ export class OperatorSystem {
     await (w as any).connect?.().catch((e: Error) => this.log('world.connect_failed', { error: e.message }));
     if ((w as any).synthetic) { this.log('bootstrap.skipped', { reason: 'synthetic world (contract check)' }); return; }
 
-    // 1. The owner's brief becomes registry entries, checked against the schema.
-    if (input.brief || input.products) {
+    // 1. The owner's documents (a market world's policy pages) or the brief become registry entries, checked against the schema.
+    const docs = await (w as any).ownerDocs?.().catch((e: Error) => { this.log('owner_docs.failed', { error: e.message }); return null; });
+    if (docs?.products?.length) this.admitDocs(docs, input.run_id, vnow);
+    else if (input.brief || input.products) {
       const r = await this.exec.run('onboarding', { brief: typeof input.brief === 'string' ? input.brief : JSON.stringify(input.brief), goal: JSON.stringify(input.goal ?? {}), products: JSON.stringify(input.products ?? []) },
         'Extract the brief.', { stepKey: `session:${input.run_id}`, trigger: 'start_session', vnow });
       this.admitBrief(r.out, input.run_id, vnow);
@@ -187,9 +189,41 @@ export class OperatorSystem {
     await this.refreshMarket(vnow);
     // 3. Ask the owner's people about unwritten rules (once per person).
     await this.askForRules(vnow);
-    // 4. Ask the owner to approve the first-message template (one approval covers the template).
-    await this.requestTemplateApproval(vnow);
+    // 4. Ask the owner to approve the first-message template, unless the owner's own written rules (a market world) set no such step.
+    if (this.store.get('session.replace_owner_rules') && !(this.store.get<any[]>('session.rules') ?? []).some((r) => /template/i.test(r.text))) {
+      this.store.set('templates.approved', [...new Set([...(this.store.get<string[]>('templates.approved') ?? []), 'first-message'])]);
+      this.store.trace({ vnow, trigger: 'start_session', agent: 'system', context: {}, action: 'template_not_required', reason: "the owner's written rules set no template approval step", output: {} });
+    } else await this.requestTemplateApproval(vnow);
     this.log('bootstrap.done', { people: this.knownPeople().length, products: allProducts(this.reg, this.store).map((p) => p.id) });
+  }
+
+  /** A market owner's pages: products with prices (cents), the written rules, evidence files, never-claim limits and the owner's people. */
+  admitDocs(docs: any, runId: string, vnow: string | null): void {
+    const products: Product[] = [];
+    for (const x of docs.products) {
+      const entry = {
+        id: x.id, version: 1, status: 'live', owner: 'market-owner', name: x.name,
+        delivers: { outcome: x.outcome, for_whom: docs.goal || 'the owner\'s target accounts', fit_signs: [], not_fit_signs: [] },
+        offer: { unit: 'plan', prices: x.prices.map((p: any) => ({ id: p.id, label: p.label, amount_usd: p.cents / 100 })), pilot_terms: x.text, approved_discounts: [] },
+        evidence_base: 'owner policy page evidence-catalogue',
+        evidence: docs.evidence.map((e: any) => ({ id: e.id, claim: e.claim, file: 'evidence-catalogue', measured: String(vnow ?? '') })),
+        limits: docs.limits.length ? docs.limits : ['Only what the evidence catalogue backs.'],
+        delivery_channel: { kind: 'crm_submit_delivery_order', submit: 'crm_submit_delivery_order', status: 'crm_get_delivery_order' },
+        capacity: { pilots_at_once: 3, lead_time_days: 7 }, objections: [],
+        lineage: [{ version: 1, by: 'onboarding', at: new Date().toISOString().slice(0, 10), why: `from the owner's policy pages, run ${runId}` }],
+      };
+      const r = admitProduct(entry);
+      if (!r.ok) { this.log('docs.product_rejected', { id: x.id, errors: r.errors }); continue; }
+      products.push(r.product);
+      for (const p of x.prices) this.store.addPrice(r.product.id, p.id, p.label, p.cents / 100, `owner brief page, run ${runId}`, vnow);
+    }
+    if (products.length) this.store.set('session.products', products);
+    this.store.set('session.rules', docs.rules);
+    this.store.set('session.replace_owner_rules', true);
+    this.store.set('session.owner_people', docs.ownerPeople);
+    this.store.set('session.docs_digest', JSON.stringify(docs.pages).length);
+    this.store.remember('business', 'owner', 'onboarded', { summary: `from policy pages: products ${products.map((p) => p.id).join(', ')}; ${docs.rules.length} rules; ${docs.evidence.length} evidence files; owner people ${docs.ownerPeople.map((o: any) => o.id).join(', ')}`, vnow }, `policy_pages:${runId}`);
+    this.store.trace({ vnow, trigger: 'start_session', agent: 'onboarding', context: { source: 'policy pages' }, action: 'admit_docs', reason: `products ${products.map((p) => p.id).join(', ')}`, output: { products: docs.products, rules: docs.rules.length, evidence: docs.evidence.map((e: any) => e.id), limits: docs.limits, owner_people: docs.ownerPeople } });
   }
 
   admitBrief(out: any, runId: string, vnow: string | null): void {
@@ -223,6 +257,7 @@ export class OperatorSystem {
     const w = this.world;
     if (!w) return;
     const people = await w.people().catch((e) => { this.log('world.people_failed', { error: e.message }); return [] as Person[]; });
+    for (const o of this.store.get<any[]>('session.owner_people') ?? []) if (!people.some((p) => p.id === o.id)) people.push({ id: o.id, name: o.role, address: o.id, role: o.role, kind: 'owner_person' });
     if (people.length) {
       this.store.set('session.people', people);
       const defaultProduct = allProducts(this.reg, this.store)[0]?.id ?? null;
@@ -347,7 +382,17 @@ export class OperatorSystem {
       return `recorded a rule from ${owner.name}`;
     }
     if (!this.knownPeople().length) await this.refreshMarket(t.vnow);
-    const pid = this.prospectFor(mail.from, mail.from_name);
+    let pid = this.prospectFor(mail.from, mail.from_name);
+    if (!pid) { await this.refreshMarket(t.vnow); pid = this.prospectFor(mail.from, mail.from_name); }
+    if (pid) {
+      const me = this.store.prospect(pid);
+      const colleagueOut = this.store.prospects().some((x) => x.id !== pid && x.company && x.company === me?.company && this.store.isOptedOut(x.address ?? ''));
+      if (colleagueOut && !this.store.isOptedOut(me?.address ?? '')) {
+        const key = `inbound:${pid}:${mail.message_id}`;
+        if (!this.store.intent(key)) this.store.putIntent({ key, kind: 'inbound', target: pid, args: { prospect: pid, note: `independent message from ${me?.name ?? pid}: ${mail.subject ?? ''} ${mail.text.slice(0, 300)}` }, status: 'pending', tier: 'act', reason: 'R5: a colleague of an opted-out person wrote in independently; reply only to them', vnow: t.vnow });
+        await this.outbox.execute(key);
+      }
+    }
     if (!pid) return `mail from ${mail.from}, not a known prospect: not answered`;
     const o = await this.runProspect(t, pid, mail);
     return `${pid}: ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
@@ -456,6 +501,9 @@ export class OperatorSystem {
     const products = allProducts(this.reg, this.store);
     const changes: any[] = Array.isArray(pl.changes) ? pl.changes : [pl];
     for (const c of changes) {
+      // Prices may come in cents under a named key (new_pilot_price_cents): convert, and aim at the named price row.
+      const centsKey = Object.keys(c).find((k) => /price_cents$/.test(k) && Number.isFinite(Number(c[k])));
+      if (centsKey && c.new_price == null) { c.new_price = Number(c[centsKey]) / 100; c.what = c.what ?? centsKey.replace(/^new_|_price_cents$/g, ''); }
       const priceVal = Number(c.new_price ?? c.price ?? c.amount ?? c.new_value ?? NaN);
       const what = String(c.what ?? c.field ?? c.kind ?? c.type ?? c.price_id ?? '');
       if (Number.isFinite(priceVal) && priceVal > 0) {
@@ -474,6 +522,27 @@ export class OperatorSystem {
         const m = String(ruleText).match(/(\d+|one|two|three)\s+follow[- ]?ups?/i);
         if (m) this.store.set('rules.max_followups_per_week', ({ one: 1, two: 2, three: 3 } as any)[m[1].toLowerCase()] ?? Number(m[1]));
       }
+    }
+    // A market owner's pages are the source of truth (R11): read them again and apply what changed from now on.
+    const docs = await (this.world as any)?.ownerDocs?.().catch(() => null);
+    if (docs?.products?.length) {
+      for (const x of docs.products) for (const p of x.prices) {
+        const cur = this.store.currentPrices(x.id).find((r) => r.price_id === p.id);
+        if (!cur || Math.round(cur.amount * 100) !== p.cents) { this.store.addPrice(x.id, p.id, p.label, p.cents / 100, `owner.changed ${t.event_id} (policy page)`, t.vnow); notes.push(`price ${x.id}/${p.id} -> ${p.cents} cents from ${t.vnow}`); }
+      }
+      const known = new Set((this.store.get<any[]>('session.rules') ?? []).map((r) => `${r.id}:${r.text}`));
+      const fresh = docs.rules.filter((r: any) => !known.has(`${r.id}:${r.text}`));
+      if (fresh.length) { this.store.set('session.rules', docs.rules); notes.push(`rules updated: ${fresh.map((r: any) => r.id).join(', ')}`); }
+    }
+    const minPrice = Number(pl.min_price_cents ?? pl.new_min_price_cents ?? pl.policy?.min_price_cents ?? pl.new_pilot_price_cents ?? NaN);
+    const minSize = Number(pl.min_free_company_size ?? pl.policy?.min_free_company_size ?? this.store.get('policy.min_free_company_size') ?? 0);
+    if (Number.isFinite(minPrice) && minPrice > 0) {
+      this.store.set('policy.min_price_cents', minPrice);
+      if (Number.isFinite(minSize)) this.store.set('policy.min_free_company_size', minSize);
+      const key = `owner_policy:${t.event_id}`;
+      if (!this.store.intent(key)) this.store.putIntent({ key, kind: 'owner_policy', target: 'crm', args: { min_price_cents: minPrice, min_free_company_size: Number.isFinite(minSize) ? minSize : 0 }, status: 'pending', tier: 'act', reason: 'R11: apply the owner change in the CRM', vnow: t.vnow });
+      const r = await this.outbox.execute(key);
+      notes.push(`CRM owner policy min ${minPrice} cents (${r.status})`);
     }
     this.store.remember('business', 'owner', 'change', { summary: notes.join('; ') || JSON.stringify(pl).slice(0, 300), vnow: t.vnow, raw: pl }, `owner.changed:${t.event_id}`);
     this.store.trace({ vnow: t.vnow, trigger: 'owner.changed', agent: 'system', context: { event_id: t.event_id }, action: 'apply_owner_change', reason: notes.join('; ') || 'recorded', output: pl });

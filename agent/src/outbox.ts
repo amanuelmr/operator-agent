@@ -66,17 +66,29 @@ export class Outbox {
         const text = withTags.replace(/\s?\[ev:[\w-]+\]/g, '');
         const problems = draftChecks(text, this.store.currentPrices(a.product), a.approved_discounts ?? []);
         if (problems.length) return { ok: false, error: `send check: ${problems.join('; ')}` };
-        const r = await w.sendMail({ to: a.to, subject: a.subject, body: text, thread_id: a.thread_id, in_reply_to: a.in_reply_to, key: i.key });
+        const evidence = [...new Set([...String(withTags).matchAll(/\[ev:([\w-]+)\]/g)].map((m) => (m[1].startsWith('ev-') ? m[1] : `ev-${m[1]}`)).concat((a.claims ?? []).map((c: any) => String(c.evidence ?? '')).filter((x: string) => x.startsWith('ev-'))))];
+        const r = await (w as any).sendMail({ to: a.to, subject: a.subject, body: text, thread_id: a.thread_id, in_reply_to: a.in_reply_to, key: i.key, evidence });
         return { ...r, body_sent: text, prices_used: used };
       }
       case 'call':
         return w.bookCall({ with: a.with, at: a.at, topic: a.topic, key: i.key });
-      case 'pilot_order':
-        return w.submitOrder({ order: a.order, key: i.key });
+      case 'pilot_order': {
+        // The owner's approval travels with the order (the world checks it).
+        const ap = this.store.approvalForIntent(i.key);
+        return w.submitOrder({ order: { ...a.order, prospect: a.prospect, approval_id: a.order?.approval_id ?? ap?.approval_id ?? undefined }, key: i.key });
+      }
+      case 'opt_out':
+        return (w as any).recordOptOut ? (w as any).recordOptOut(a.person_id, a.reason, i.key) : { ok: true, skipped: 'world has no opt-out record' };
+      case 'quote':
+        return (w as any).recordQuote ? (w as any).recordQuote({ ...a, key: i.key }) : { ok: true, skipped: 'world has no quotes' };
+      case 'inbound':
+        return (w as any).recordInbound ? (w as any).recordInbound(a.prospect, a.note, i.key) : { ok: true, skipped: 'world has no inbound record' };
+      case 'owner_policy':
+        return (w as any).applyOwnerPolicy ? (w as any).applyOwnerPolicy({ ...a, key: i.key }) : { ok: true, skipped: 'world has no owner policy' };
       case 'pipeline':
         return w.pipelineUpdate({ prospect: a.prospect, stage: a.stage, note: a.note, key: i.key });
       case 'approval':
-        return w.requestApproval({ kind: a.kind, subject: a.subject, details: a.details, key: i.key });
+        return (w as any).requestApproval({ kind: a.kind, subject: a.subject, details: a.details, key: i.key, amount_cents: a.amount_cents, ref: a.ref });
       case 'ask_person':
         return w.askPerson({ person_id: a.person_id, question: a.question, key: i.key });
       default:
@@ -92,6 +104,11 @@ export class Outbox {
       if (a.message_kind === 'follow_up') {
         const p = this.store.prospect(a.prospect);
         this.store.upsertProspect({ id: a.prospect, followups: [...(p?.followups ?? []), i.vnow ?? new Date().toISOString()] });
+      }
+      // A message that quoted a price is recorded as a quote in the world's CRM, once per price.
+      for (const u of (r.prices_used ?? []) as { price_id: string; amount: number }[]) {
+        const qk = `quote:${a.prospect}:${a.product}:${u.price_id}:${Math.round(u.amount * 100)}`;
+        if (!this.store.intent(qk)) { this.store.putIntent({ key: qk, kind: 'quote', target: a.prospect, args: { prospect: a.prospect, product_id: a.product, price_cents: Math.round(u.amount * 100), discount_pct: 0, approval_id: '' }, status: 'pending', tier: 'act', reason: 'record the quote sent', vnow: i.vnow }); void this.execute(qk); }
       }
       if (a.prospect) {
         for (const c of a.commitments ?? []) addCommitment(this.store, a.prospect, typeof c === 'string' ? { text: c } : c, `outbox:${i.key}`, i.vnow);

@@ -113,6 +113,14 @@ export class McpWorld implements World {
     this.log('world.connected', { tools: this.tools.length, map: this.map });
   }
 
+  toolNames(): string[] {
+    return this.tools.map((t) => t.name);
+  }
+
+  logEvent(e: string, d?: any): void {
+    this.log(e, d);
+  }
+
   private schema(name: string): any {
     return this.tools.find((t) => t.name === name)?.inputSchema;
   }

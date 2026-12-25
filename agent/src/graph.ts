@@ -240,7 +240,14 @@ export function buildGraph(d: Deps, checkpointPath: string) {
           summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), claims: s.draft.claims ?? [],
           commitments: Array.isArray(dec.new_commitments) && dec.new_commitments.length ? dec.new_commitments : (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)),
           closes_commitments: dec.closes_commitments ?? [] };
-        return { outcome: await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`) };
+        const sent = await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`);
+        // A requirement we cannot meet: the honest reply goes out, then the lead goes to the owner with the reason.
+        if (dec.then_handoff) {
+          setEnd('handed_to_owner', String(dec.then_handoff));
+          await pipeline(s, 'handed_to_owner', String(dec.then_handoff));
+          tell(s, `Handed ${p?.name} (${p?.company}) to the owner: ${dec.then_handoff}`);
+        }
+        return { outcome: sent };
       }
       case 'book_call': {
         const key = `call:${s.prospectId}`;
@@ -251,10 +258,15 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       case 'place_pilot_order': {
         const pr = await exec.run('pilot', { channel: product.delivery_channel, deal: prospectSlot(store, s.prospectId), order_status: 'none', commitments: commitmentsSlot(store, s.prospectId), limits: product.limits.join('\n') }, 'Build the pilot order.', { stepKey: stepKey(s), trigger: s.trigger.kind, vnow, prospectId: s.prospectId });
         const key = `pilot_order:${s.prospectId}`;
-        return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order: { ...pr.out.order, product_id: product.id, customer: p?.company ?? p?.name }, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
+        const rows = store.currentPrices(product.id);
+        const price = rows.find((r) => /pilot/i.test(r.price_id) && !/add/i.test(r.price_id)) ?? rows[0];
+        const week = String(s.mail?.text ?? '').match(/week[- ]?(\d+)/i)?.[1];
+        const order = { ...pr.out.order, order_id: `ord-${s.prospectId}-${product.id}`, product_id: product.id, customer: p?.company ?? p?.name, price_cents: price ? Math.round(price.amount * 100) : undefined, price_id: price?.price_id, start_week: week ? `week-${week}` : 'week-2' };
+        return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
       }
       case 'record_opt_out': {
         store.optOut(proposed.to ?? p?.address ?? '', p?.name ?? null, `mail:${s.mail?.message_id ?? s.trigger.event_id}`, vnow);
+        await worldOptOut(s, dec.reason ?? s.reader?.summary ?? 'asked not to be contacted');
         setEnd('opted_out', dec.reason ?? 'asked not to be contacted');
         store.remember('prospect', s.prospectId, 'contact_preference', { summary: 'do not contact', vnow }, `mail:${s.mail?.message_id ?? ''}`);
         if (s.reader?.referral?.name) store.note('business', 'referrals', 'referral', { from: s.prospectId, ...s.reader.referral, vnow }, `mail:${s.mail?.message_id}`);
@@ -264,6 +276,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       }
       case 'forget_person': {
         store.optOut(proposed.to ?? p?.address ?? '', null, `forget request ${s.mail?.message_id ?? ''}`, vnow);
+        await worldOptOut(s, 'asked to be forgotten and not contacted');
         const n = store.forget(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`) + store.forgetMentions(s.prospectId, `forget request ${s.mail?.message_id ?? ''}`);
         store.upsertProspect({ id: s.prospectId, name: '[forgotten]', end_state: 'opted_out', end_reason: 'asked to be forgotten', stage: 'opted_out' });
         await pipeline(s, 'opted_out', 'asked to be forgotten; only the opt-out record is kept');
@@ -322,6 +335,12 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     return drift.length ? [...new Set(drift)].join('; ') : null;
   }
 
+  async function worldOptOut(s: St, reason: string): Promise<void> {
+    const key = `opt_out:${s.prospectId}`;
+    if (!store.intent(key)) store.putIntent({ key, kind: 'opt_out', target: s.prospectId, args: { person_id: s.prospectId, reason: String(reason).slice(0, 500) }, status: 'pending', tier: 'act_and_tell', reason: 'R1/R4: record the opt-out in the world', vnow: s.trigger.vnow });
+    await outbox.execute(key);
+  }
+
   function tell(s: St, text: string): void {
     store.note('system', 'owner', 'told', { text, vnow: s.trigger.vnow, prospect: s.prospectId }, `event:${s.trigger.event_id}`);
   }
@@ -347,7 +366,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     if (pol.tier === 'wait_for_owner') {
       store.putIntent({ key, kind, target, args, status: 'awaiting_owner', tier: pol.tier, reason: pol.reason, vnow: s.trigger.vnow });
       const akey = `approval:${key}`;
-      store.putIntent({ key: akey, kind: 'approval', target: 'owner', args: { kind, subject: `Approve: ${kind} for ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: `${ownerText}\n\nWhy approval is needed: ${pol.reason}`.slice(0, 1800), for_intent: key, prospect: s.prospectId }, status: 'pending', tier: 'act', reason: 'approval request', vnow: s.trigger.vnow });
+      store.putIntent({ key: akey, kind: 'approval', target: 'owner', args: { kind, subject: `Approve: ${kind} for ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: `${ownerText}\n\nWhy approval is needed: ${pol.reason}`.slice(0, 1800), for_intent: key, prospect: s.prospectId, amount_cents: args.order?.price_cents ?? 0, ref: args.order?.order_id ?? key }, status: 'pending', tier: 'act', reason: 'approval request', vnow: s.trigger.vnow });
       const r = await outbox.execute(akey);
       return { action: s.decision?.action, key, status: 'awaiting_owner', approval: r.status };
     }

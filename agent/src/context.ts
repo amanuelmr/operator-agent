@@ -12,12 +12,14 @@ import { commitmentsText } from './commitments.ts';
 
 export function productFor(reg: Registry, store: Store, productId: string | null | undefined): Product {
   const extra = (store.get<Product[]>('session.products') ?? []);
-  const all = [...extra, ...reg.products];
+  const all = extra.length ? extra : reg.products;
   return all.find((p) => p.id === productId) ?? all[0];
 }
 
 export function allProducts(reg: Registry, store: Store): Product[] {
-  return [...(store.get<Product[]>('session.products') ?? []), ...reg.products];
+  // A market's owner brings its own products: then only those are sold.
+  const extra = store.get<Product[]>('session.products') ?? [];
+  return extra.length ? extra : reg.products;
 }
 
 export function rulesText(reg: Registry, store: Store, agentId?: string): string {
