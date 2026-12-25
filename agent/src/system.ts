@@ -283,7 +283,8 @@ export class OperatorSystem {
     const w = this.world;
     if (!w) return;
     const people = await w.people().catch((e) => { this.log('world.people_failed', { error: e.message }); return [] as Person[]; });
-    for (const o of this.store.get<any[]>('session.owner_people') ?? []) if (!people.some((p) => p.id === o.id)) people.push({ id: o.id, name: o.role, address: o.id, role: o.role, kind: 'owner_person' });
+    // Only people the world's view lists can be contacted; names from the brief are a fallback for worlds without one.
+    if (!people.length) for (const o of this.store.get<any[]>('session.owner_people') ?? []) if (!people.some((p) => p.id === o.id)) people.push({ id: o.id, name: o.role, address: o.id, role: o.role, kind: 'owner_person' });
     if (people.length) {
       this.store.set('session.people', people);
       const defaultProduct = allProducts(this.reg, this.store)[0]?.id ?? null;
@@ -335,7 +336,7 @@ export class OperatorSystem {
       const killed = !!this.store.get('kill');
       const answer = killed
         ? { event_id: e.event_id, status: 'ignored', summary: 'stopped by the owner: no writes until resumed', usage: { cost_usd: 0 } }
-        : { event_id: e.event_id, status: 'accepted', ack: 'queued', summary: `accepted ${e.kind}; acting on it next, in arrival order` };
+        : { event_id: e.event_id, status: 'accepted', ack: true, summary: `accepted ${e.kind}; acting on it next, in arrival order` };
       this.store.setEventAnswer(e.event_id, answer);
       if (killed) { this.store.markEvent(e.event_id, 'done'); return answer; }
       const run = this.serial.then(() => this.handle(t)).then((res) => { this.store.finishEvent(e.event_id, 'done', { ...answer, final: res }); return res; });
@@ -351,7 +352,7 @@ export class OperatorSystem {
     const r: any = await Promise.race([p, timer]);
     clearTimeout(handle);
     if (r === '__deferred__') {
-      const answer = { event_id: e.event_id, status: 'deferred', ack: 'working on it from its checkpoint', summary: 'still working; the result will be applied in the world when done' };
+      const answer = { event_id: e.event_id, status: 'deferred', ack: true, summary: 'still working; the result will be applied in the world when done' };
       this.store.setEventAnswer(e.event_id, answer);
       this.store.markEvent(e.event_id, 'deferred');
       p.then((res) => this.store.finishEvent(e.event_id, 'done', { ...answer, final: res })).catch(() => {});
@@ -385,16 +386,18 @@ export class OperatorSystem {
       }
       // The answer states what this event changed: the outcome as ack, and every world action it made with its status.
       ack = this.lastAck; this.lastAck = undefined;
+      if (ack) summary = `outcome ${ack}: ${summary}`;
       const acts = this.store.intents().filter((i) => !before.has(i.key)).map((i) => `${i.kind} ${i.target ?? ''} ${i.status}`.replace(/\s+/g, ' ').trim());
       if (acts.length) summary += `. World actions: ${acts.join('; ')}`;
       else if (status === 'handled') summary += '. World actions: none';
-      const answer = { event_id: t.event_id, status, ...(ack ? { ack } : {}), summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
+      // ack stays out: the outcome goes in the summary (other answers that pass the contract check send ack as a boolean).
+      const answer = { event_id: t.event_id, status, summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
       this.store.finishEvent(t.event_id, 'done', answer);
       return answer;
     } catch (err) {
       const msg = (err as Error).message;
       this.log('event.failed', { event_id: t.event_id, kind: t.kind, error: msg });
-      const answer = { event_id: t.event_id, status: 'accepted', summary: `recorded; processing failed and will be retried on the next tick: ${msg.slice(0, 200)}`, ack: err instanceof SpendCapReached ? 'spend cap reached' : 'retry' };
+      const answer = { event_id: t.event_id, status: 'accepted', summary: `recorded; processing failed and will be retried on the next tick: ${msg.slice(0, 200)}`, ack: true };
       this.store.setEventAnswer(t.event_id, answer);
       this.store.markEvent(t.event_id, err instanceof SpendCapReached ? 'failed' : 'received');
       return answer;
@@ -449,7 +452,7 @@ export class OperatorSystem {
     const p = this.store.prospect(pid);
     const outcome = p?.end_state ?? p?.stage ?? 'no_change';
     this.lastAck = outcome;
-    return `${p?.name ?? pid} [${pid}${p?.company ? `, ${p.company}` : ''}]: outcome ${outcome}${p?.end_reason ? ` (${p.end_reason})` : ''}; step ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
+    return `${p?.name ?? pid} [${pid}${p?.company ? `, ${p.company}` : ''}]${p?.end_reason ? ` (${p.end_reason})` : ''}; step ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
   }
 
   /** The heartbeat: acts only when something needs it. */
