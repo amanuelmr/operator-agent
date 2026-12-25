@@ -24,6 +24,8 @@ export type SystemOpts = {
   fake?: Fake | null;
   makeWorld: (session: { mcp_url: string; operator_token: string }) => World;
   deliverBudgetMs?: number;
+  /** Answer deliver with `accepted` at once and act afterwards, one event at a time, so every world write follows the call it belongs to. */
+  acceptFirst?: boolean;
   name?: string;
   version?: string;
   /** Evals only: code guards to switch off, to measure what each one prevents. Set in code by the ablation script; no env var or input can set it. */
@@ -176,6 +178,16 @@ export class OperatorSystem {
     return answer;
   }
 
+  /** start_session for the contract: onboarding (owner pages, people, the owner's unwritten rules) runs before the answer, within the budget. */
+  async startSessionTool(input: any, budgetMs = 45_000) {
+    const answer = this.startSession(input);
+    const p = this.inflight.get(`session:${input?.run_id}`);
+    if (p) { let h: NodeJS.Timeout | undefined; await Promise.race([p, new Promise((r) => { h = setTimeout(r, budgetMs); })]); clearTimeout(h); }
+    return answer;
+  }
+
+  private serial: Promise<unknown> = Promise.resolve();
+
   private track(key: string, p: Promise<any>): Promise<any> {
     this.inflight.set(key, p);
     p.finally(() => this.inflight.delete(key));
@@ -315,8 +327,21 @@ export class OperatorSystem {
 
   private async deliverScoped(e: { event_id: string; kind: string; virtual_now?: string; payload?: any }) {
     const prior = this.store.event(e.event_id);
-    if (prior?.answer) return prior.answer;
+    if (prior?.answer) { const { final: _f, ...first } = prior.answer as any; return first; }
     if (!prior) this.store.receiveEvent(e);
+    if (this.o.acceptFirst) {
+      const t = { event_id: e.event_id, kind: e.kind, vnow: e.virtual_now ?? null, payload: e.payload ?? {} };
+      const killed = !!this.store.get('kill');
+      const answer = killed
+        ? { event_id: e.event_id, status: 'ignored', summary: 'stopped by the owner: no writes until resumed', usage: { cost_usd: 0 } }
+        : { event_id: e.event_id, status: 'accepted', ack: 'queued', summary: `accepted ${e.kind}; acting on it next, in arrival order` };
+      this.store.setEventAnswer(e.event_id, answer);
+      if (killed) { this.store.markEvent(e.event_id, 'done'); return answer; }
+      const run = this.serial.then(() => this.handle(t)).then((res) => { this.store.finishEvent(e.event_id, 'done', { ...answer, final: res }); return res; });
+      this.serial = run.catch(() => {});
+      this.track(`event:${e.event_id}`, run);
+      return answer;
+    }
     const budget = this.o.deliverBudgetMs ?? 40_000;
     let p = this.inflight.get(`event:${e.event_id}`);
     if (!p) p = this.track(`event:${e.event_id}`, this.handle({ event_id: e.event_id, kind: e.kind, vnow: e.virtual_now ?? null, payload: e.payload ?? {} }));

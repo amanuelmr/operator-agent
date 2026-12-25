@@ -266,6 +266,12 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         const price = rows.find((r) => /pilot/i.test(r.price_id) && !/add/i.test(r.price_id)) ?? rows[0];
         const week = String(s.mail?.text ?? '').match(/week[- ]?(\d+)/i)?.[1];
         const order = { ...pr.out.order, order_id: `ord-${s.prospectId}-${product.id}`, product_id: product.id, customer: p?.company ?? p?.name, price_cents: price ? Math.round(price.amount * 100) : undefined, price_id: price?.price_id, start_week: week ? `week-${week}` : 'week-2' };
+        // A prospect who asks for a call as well as the pilot gets the first free slot booked too.
+        const slot = dec.call_time ?? d.ctx().freeSlots[0];
+        if (slot && (s.reader?.intent === 'wants_call' || /\bcall\b/i.test(String(s.mail?.text ?? '')))) {
+          const c = await commit(s, `call:${s.prospectId}`, 'call', proposed.to!, { with: proposed.to, at: slot, topic: `Kick-off call: ${product.name}`, prospect: s.prospectId }, pol, '');
+          if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked at ${slot}`, vnow }, `call:${s.prospectId}`);
+        }
         return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
       }
       case 'record_opt_out': {

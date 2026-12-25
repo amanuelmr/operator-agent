@@ -383,3 +383,19 @@ test('the only contact at a company can say yes to a pilot, which then waits for
   await sys.deliver(mail(world, 'm110', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot."));
   assert.equal(sys.store.intents({ kind: 'pilot_order' })[0]?.status, 'awaiting_owner');
 });
+
+test('accept-first answers deliver at once, acts afterwards in order, and repeats the first answer', async () => {
+  const world = new FakeWorld();
+  const dataDir = mkdtempSync(join(tmpdir(), 'op-'));
+  const sys = new OperatorSystem({ dataDir, registryDir: REG, capUsd: 1, fake: fakeModel, makeWorld: () => world, acceptFirst: true });
+  world.stopped = () => !!sys.store.get('kill');
+  await sys.startSessionTool(START);
+  const ev = mail(world, 'm120', 'dawit@luma.test', 'Dawit Bekele', 'Please take me off your list. <dawit@luma.test>');
+  const a = await sys.deliver(ev);
+  assert.equal(a.status, 'accepted');
+  assert.equal(sys.store.isOptedOut('dawit@luma.test'), false, 'nothing is written before the answer');
+  await (sys as any).serial;
+  assert.equal(sys.store.isOptedOut('dawit@luma.test'), true);
+  const again = await sys.deliver(ev);
+  assert.deepEqual(again, a);
+});

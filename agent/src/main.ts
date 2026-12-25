@@ -13,6 +13,7 @@ const sys: OperatorSystem = new OperatorSystem({
   makeWorld: (w) => new MarketWorld(w.mcp_url, w.operator_token, dataDir, (e, d) => sys.log(e, d)),
   name: 'trp2-operator-agent',
   version: process.env.OPERATOR_VERSION ?? '0.1.0',
+  acceptFirst: true,
 });
 sys.log('operator.started', { products: sys.describe().products, agents: Object.keys(sys.reg.agents), spend_usd: sys.llm.spent() });
 await sys.recoverOnStart();
