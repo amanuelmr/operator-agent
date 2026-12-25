@@ -108,15 +108,18 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     if (d.ablate?.has('company-guard')) return dec;
     const p = store.prospect(s.prospectId);
     const v = companyView(store, p?.company);
+    // A written yes (or an order request) from the decider, or from the only person we know at the company, with nothing left
+    // to answer, becomes a pilot order (which still waits for the owner, R8).
+    const sole = !store.prospects().some((x) => x.id !== s.prospectId && x.company && x.company === p?.company);
+    const asksToOrder = s.reader?.intent === 'yes_pilot' || /\b(order|sign|start|go ahead with|proceed with)\b[^.?!]{0,40}\bpilot\b/i.test(String(s.mail?.text ?? ''));
+    const speaksForCompany = v ? !v.conflict && !v.deciderSaidNo && (v.decider === s.prospectId || (sole && !v.decider)) : true;
+    if (asksToOrder && !(s.reader?.questions ?? []).length && speaksForCompany && ['send_message', 'ask_person', 'book_call'].includes(dec.action) && !s.reader?.suspicious) {
+      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written order request from ${p?.name}, who speaks for ${p?.company ?? 'their company'}; the order waits for the owner (lead proposed: ${dec.action})` };
+    }
     if (!v) return dec;
     const outward = ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action);
     if (outward && v.deciderSaidNo && v.decider !== s.prospectId) {
       return { ...dec, action: 'mark_declined', end_state: 'declined', reason: `code rule: ${v.decider}, recorded as the decider at ${v.company}, said no (${v.stances[v.decider!].source}); no pushing past it` };
-    }
-    // A written yes from the recorded decider, with nothing left to answer, becomes a pilot order (which still waits for the owner, R8).
-    const sole = !store.prospects().some((x) => x.id !== s.prospectId && x.company && x.company === p?.company);
-    if (s.reader?.intent === 'yes_pilot' && !(s.reader.questions ?? []).length && !v.conflict && (v.decider === s.prospectId || (sole && !v.decider)) && dec.action === 'send_message') {
-      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written yes from ${p?.name}, the recorded decider; the order waits for the owner (lead proposed: ${dec.message_goal ?? 'a message'})` };
     }
     if (dec.action !== 'place_pilot_order') return dec;
     if (v.conflict) {

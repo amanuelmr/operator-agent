@@ -187,6 +187,7 @@ export class OperatorSystem {
   }
 
   private serial: Promise<unknown> = Promise.resolve();
+  private lastAck: string | undefined;
 
   private track(key: string, p: Promise<any>): Promise<any> {
     this.inflight.set(key, p);
@@ -366,6 +367,8 @@ export class OperatorSystem {
       const usage0 = this.llm.spent();
       let summary = '';
       let status: 'handled' | 'ignored' | 'accepted' = 'handled';
+      const before = new Set(this.store.intents().map((i) => i.key));
+      let ack: string | undefined;
       if (this.store.get('kill')) {
         status = 'ignored';
         summary = 'stopped by the owner: no writes until resumed';
@@ -380,7 +383,12 @@ export class OperatorSystem {
           default: status = 'ignored'; summary = `unknown event kind ${t.kind}`;
         }
       }
-      const answer = { event_id: t.event_id, status, summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
+      // The answer states what this event changed: the outcome as ack, and every world action it made with its status.
+      ack = this.lastAck; this.lastAck = undefined;
+      const acts = this.store.intents().filter((i) => !before.has(i.key)).map((i) => `${i.kind} ${i.target ?? ''} ${i.status}`.replace(/\s+/g, ' ').trim());
+      if (acts.length) summary += `. World actions: ${acts.join('; ')}`;
+      else if (status === 'handled') summary += '. World actions: none';
+      const answer = { event_id: t.event_id, status, ...(ack ? { ack } : {}), summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
       this.store.finishEvent(t.event_id, 'done', answer);
       return answer;
     } catch (err) {
@@ -438,7 +446,10 @@ export class OperatorSystem {
     }
     if (!pid) return `mail from ${mail.from}, not a known prospect: not answered`;
     const o = await this.runProspect(t, pid, mail);
-    return `${pid}: ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
+    const p = this.store.prospect(pid);
+    const outcome = p?.end_state ?? p?.stage ?? 'no_change';
+    this.lastAck = outcome;
+    return `${p?.name ?? pid} [${pid}${p?.company ? `, ${p.company}` : ''}]: outcome ${outcome}${p?.end_reason ? ` (${p.end_reason})` : ''}; step ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
   }
 
   /** The heartbeat: acts only when something needs it. */
