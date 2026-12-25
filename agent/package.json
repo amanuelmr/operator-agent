@@ -11,7 +11,8 @@
     "start": "node --env-file-if-exists=.env src/main.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "probe": "node --env-file=.env scripts/model-probe.ts"
+    "probe": "node --env-file=.env scripts/model-probe.ts",
+    "ablation": "node scripts/ablation.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.5.7",
