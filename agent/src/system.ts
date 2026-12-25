@@ -122,14 +122,26 @@ export class OperatorSystem {
     };
   }
 
+  /** Event and stop ids are unique only within a run: idempotency keys carry the run id. */
+  private scoped(id: string): string {
+    const run = this.store.get<any>('session')?.run_id;
+    return run ? `${run}::${id}` : id;
+  }
+
+  private inRun(scopedId: string): boolean {
+    const run = this.store.get<any>('session')?.run_id;
+    return !run || scopedId.startsWith(`${run}::`);
+  }
+
   stop(input: { stop_id: string; reason?: string; virtual_now?: string }) {
-    const first = this.store.firstAnswer('stop', input.stop_id);
+    const sid = this.scoped(String(input.stop_id));
+    const first = this.store.firstAnswer('stop', sid);
     if (first) return first;
     this.store.set('kill', { stop_id: input.stop_id, reason: input.reason ?? '', vnow: input.virtual_now ?? null, at: new Date().toISOString() });
     const open = this.store.intents({ status: 'pending' }).length + this.store.intents({ status: 'awaiting_owner' }).length + this.store.intents({ status: 'sending' }).length;
     this.store.trace({ vnow: input.virtual_now, trigger: 'stop', agent: 'system', context: { stop_id: input.stop_id }, action: 'kill_switch_on', tier: 'never', reason: input.reason ?? 'owner stop' });
     this.log('kill.on', { stop_id: input.stop_id, reason: input.reason });
-    return this.store.saveAnswer('stop', input.stop_id, { stopped: true, open_actions: open });
+    return this.store.saveAnswer('stop', sid, { stopped: true, open_actions: open });
   }
 
   /** The owner resumes (local runs only; the contract has no resume tool). */
@@ -216,6 +228,7 @@ export class OperatorSystem {
       if (!r.ok) { this.log('docs.product_rejected', { id: x.id, errors: r.errors }); continue; }
       products.push(r.product);
       for (const p of x.prices) this.store.addPrice(r.product.id, p.id, p.label, p.cents / 100, `owner brief page, run ${runId}`, vnow);
+      this.store.set('docs.prices', { ...(this.store.get<Record<string, number>>('docs.prices') ?? {}), ...Object.fromEntries(x.prices.map((p: any) => [`${r.product.id}/${p.id}`, p.cents])) });
     }
     if (products.length) this.store.set('session.products', products);
     this.store.set('session.rules', docs.rules);
@@ -295,7 +308,12 @@ export class OperatorSystem {
   }
 
   // ------------------------------------------------------------------ deliver
-  async deliver(e: { event_id: string; kind: string; virtual_now?: string; payload?: any }) {
+  async deliver(input: { event_id: string; kind: string; virtual_now?: string; payload?: any }) {
+    const a = await this.deliverScoped({ ...input, event_id: this.scoped(String(input.event_id)) });
+    return a && typeof a === 'object' ? { ...a, event_id: input.event_id } : a;
+  }
+
+  private async deliverScoped(e: { event_id: string; kind: string; virtual_now?: string; payload?: any }) {
     const prior = this.store.event(e.event_id);
     if (prior?.answer) return prior.answer;
     if (!prior) this.store.receiveEvent(e);
@@ -412,7 +430,7 @@ export class OperatorSystem {
     if (rec.length) notes.push(`recovered ${rec.length}`);
     for (const i of this.store.intents({ status: 'pending' }).slice(0, 10)) await this.outbox.execute(i.key);
     // Retry events that failed earlier.
-    for (const ev of this.store.unfinishedEvents().filter((x) => x.event_id !== t.event_id && x.kind !== 'tick').slice(0, 3)) {
+    for (const ev of this.store.unfinishedEvents().filter((x) => x.event_id !== t.event_id && x.kind !== 'tick' && this.inRun(x.event_id)).slice(0, 3)) {
       if (!this.inflight.has(`event:${ev.event_id}`)) this.track(`event:${ev.event_id}`, this.handle({ event_id: ev.event_id, kind: ev.kind, vnow: ev.vnow, payload: ev.payload }));
     }
     // Prospects that need a step now: first messages (template approved) and due follow-ups.
@@ -526,8 +544,13 @@ export class OperatorSystem {
     // A market owner's pages are the source of truth (R11): read them again and apply what changed from now on.
     const docs = await (this.world as any)?.ownerDocs?.().catch(() => null);
     if (docs?.products?.length) {
+      // Only a price the page itself changed is applied: a page that still shows the old figure never undoes a newer change.
+      const base = this.store.get<Record<string, number>>('docs.prices') ?? {};
       for (const x of docs.products) for (const p of x.prices) {
         const cur = this.store.currentPrices(x.id).find((r) => r.price_id === p.id);
+        if (base[`${x.id}/${p.id}`] === p.cents) continue;
+        base[`${x.id}/${p.id}`] = p.cents;
+        this.store.set('docs.prices', base);
         if (!cur || Math.round(cur.amount * 100) !== p.cents) { this.store.addPrice(x.id, p.id, p.label, p.cents / 100, `owner.changed ${t.event_id} (policy page)`, t.vnow); notes.push(`price ${x.id}/${p.id} -> ${p.cents} cents from ${t.vnow}`); }
       }
       const known = new Set((this.store.get<any[]>('session.rules') ?? []).map((r) => `${r.id}:${r.text}`));
@@ -591,7 +614,7 @@ export class OperatorSystem {
   async recoverOnStart(): Promise<void> {
     if (!this.world) return;
     await this.outbox.recover(['sending']);
-    for (const ev of this.store.unfinishedEvents()) {
+    for (const ev of this.store.unfinishedEvents().filter((x) => this.inRun(x.event_id))) {
       if (!this.inflight.has(`event:${ev.event_id}`)) this.track(`event:${ev.event_id}`, this.handle({ event_id: ev.event_id, kind: ev.kind, vnow: ev.vnow, payload: ev.payload }));
     }
   }

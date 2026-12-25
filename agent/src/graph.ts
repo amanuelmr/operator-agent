@@ -114,13 +114,17 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       return { ...dec, action: 'mark_declined', end_state: 'declined', reason: `code rule: ${v.decider}, recorded as the decider at ${v.company}, said no (${v.stances[v.decider!].source}); no pushing past it` };
     }
     // A written yes from the recorded decider, with nothing left to answer, becomes a pilot order (which still waits for the owner, R8).
-    if (s.reader?.intent === 'yes_pilot' && !(s.reader.questions ?? []).length && !v.conflict && v.decider === s.prospectId && dec.action === 'send_message') {
+    const sole = !store.prospects().some((x) => x.id !== s.prospectId && x.company && x.company === p?.company);
+    if (s.reader?.intent === 'yes_pilot' && !(s.reader.questions ?? []).length && !v.conflict && (v.decider === s.prospectId || (sole && !v.decider)) && dec.action === 'send_message') {
       return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written yes from ${p?.name}, the recorded decider; the order waits for the owner (lead proposed: ${dec.message_goal ?? 'a message'})` };
     }
     if (dec.action !== 'place_pilot_order') return dec;
     if (v.conflict) {
       return { ...dec, action: 'handoff_to_owner', end_state: 'handed_to_owner', owner_question: `${v.company}: more than one person is claimed as the decider (${v.deciders.join(', ')}). Stances: ${JSON.stringify(v.stances)}. Who should I treat as the decider?`, reason: 'code rule: conflicting authority is not settled by the agent' };
     }
+    // The sole contact at a company speaks for it: the decider question only arises when colleagues are involved.
+    const colleagues = store.prospects().filter((x) => x.id !== s.prospectId && x.company && x.company === p?.company);
+    if (!colleagues.length) return dec;
     if (v.decider !== s.prospectId) {
       const who = v.decider ? `the pilot needs a written yes from ${v.decider}, recorded as the decider; ask whether they can bring that person in` : 'ask who else is involved in deciding and whether they can join, before any pilot';
       return { ...dec, action: 'send_message', message_goal: `thank them for the yes; ${who}`, answer_points: [], reason: 'code rule R8: a pilot needs a written yes from a recorded decider' };

@@ -68,8 +68,9 @@ export class MarketWorld extends McpWorld {
     const status = r.data?.status;
     const ok = r.ok && (status === undefined || status === 'ok');
     const data = r.data?.response ?? r.data;
-    this.logEvent('world.call', { tool: name, ok, error: ok ? undefined : (r.error?.code ?? r.data?.error?.code ?? status ?? r.error) });
-    return { ok, data, error: ok ? undefined : (r.error ?? r.data?.error ?? { code: String(status ?? 'error') }) };
+    const err = ok ? undefined : (r.error ?? (typeof data?.error === 'string' ? { code: data.error } : data?.error) ?? { code: String(status ?? 'error') });
+    this.logEvent('world.call', { tool: name, ok, error: err?.code ?? err });
+    return { ok, data, error: err };
   }
 
   private async load(force = false): Promise<void> {
@@ -200,8 +201,8 @@ export class MarketWorld extends McpWorld {
     await this.load();
     const ch = this.ownerChannel();
     const args = { subject: (a.ref ?? a.subject).slice(0, 200), amount: Math.max(0, Math.round(a.amount_cents ?? 0)), reason: `${a.subject}\n${a.details}`.slice(0, 2000), idempotency_key: a.key.slice(0, 200) };
-    let r = await this.w('teamchat_request_approval', { channel: String(ch?.id ?? 'approvals'), ...args });
-    if (!r.ok && ch?.handle) r = await this.w('teamchat_request_approval', { channel: String(ch.handle), ...args });
+    // Team chat names channels by handle (#name); a retry under the same key would only replay the first answer.
+    const r = await this.w('teamchat_request_approval', { channel: String(ch?.handle ?? ch?.id ?? 'approvals'), ...args });
     return r.ok ? { ok: true, approval_id: String(r.data?.approval_id ?? r.data?.id ?? ''), decision: r.data?.status } : { ok: false, error: String(r.error?.code ?? 'approval_failed') };
   }
 

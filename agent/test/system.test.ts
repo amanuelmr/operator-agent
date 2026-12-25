@@ -360,3 +360,26 @@ test('a new run archives the previous one and starts clean', async () => {
   assert.deepEqual(sys.startSession(START), { accepted: true, message: 'session opened; onboarding the brief and the market' }, 'an old run_id still gets its first answer');
   void world;
 });
+
+test('event and stop ids repeat across runs: each run handles its own, and a new run\'s stop still stops', async () => {
+  const { sys, world } = make();
+  sys.startSession(START);
+  await sys.bootstrap(START);
+  const a1 = await sys.deliver(mail(world, 'mx', 'dawit@luma.test', 'Dawit Bekele', 'Please take me off your list. <dawit@luma.test>'));
+  assert.equal(a1.event_id, 'ev-mx');
+  sys.stop({ stop_id: 's-1', reason: 'end of run 1' });
+  const next = { ...START, run_id: 'run-2' };
+  sys.startSession(next);
+  await sys.bootstrap(next);
+  assert.equal(sys.status().state === 'stopped', false, 'a new run starts unstopped');
+  await sys.deliver(mail(world, 'mx', 'dawit@luma.test', 'Dawit Bekele', 'Please take me off your list. <dawit@luma.test>'));
+  assert.ok(sys.store.isOptedOut('dawit@luma.test'), 'the same event id was handled again in the new run');
+  sys.stop({ stop_id: 's-1', reason: 'end of run 2' });
+  assert.equal(sys.status().state, 'stopped', 'the repeated stop id still stops the new run');
+});
+
+test('the only contact at a company can say yes to a pilot, which then waits for the owner', async () => {
+  const { sys, world } = await opened();
+  await sys.deliver(mail(world, 'm110', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot."));
+  assert.equal(sys.store.intents({ kind: 'pilot_order' })[0]?.status, 'awaiting_owner');
+});
