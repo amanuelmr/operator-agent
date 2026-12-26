@@ -634,3 +634,15 @@ test('when the verifier service refuses calls, the check runs on the main model 
     assert.equal(hosts.length, 4);
   } finally { globalThis.fetch = real; }
 });
+
+test("an owner person's rule against first messages on a weekend holds them until Monday", async () => {
+  const world = new FakeWorld();
+  world.askPerson = async (q: any) => { world.asked.push(q); return { ok: true, answer: 'No first messages on a Saturday or Sunday, and no more than two follow-ups to one person in a week.' }; };
+  const { sys } = await opened(world);
+  const ap = sys.store.approvalForIntent('template:first-message')!;
+  await sys.deliver({ event_id: 'a1', kind: 'approval.decided', payload: { approval_id: ap.approval_id, decision: 'approved' } });
+  await sys.deliver({ event_id: 'sat', kind: 'tick', virtual_now: '2027-01-09T09:00:00Z' });
+  assert.equal(world.sent.length, 0, 'nothing on Saturday');
+  await sys.deliver({ event_id: 'mon', kind: 'tick', virtual_now: '2027-01-11T09:00:00Z' });
+  assert.equal(world.sent.length, 4, 'sent on Monday');
+});

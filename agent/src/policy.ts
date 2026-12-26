@@ -58,6 +58,12 @@ export function needsSizeApproval(store: Store, prospectId: string | undefined):
 export const onlyDeniesDiscount = (body: string): boolean =>
   body.split(/(?<=[.!?])\s|\n/).filter((x) => /discount|% off|percent off/i.test(x)).every((x) => /\b(no|not|cannot|never|without)\b|n['’]t\b/i.test(x));
 
+/** True when a rule the owner or the owner's people gave says no first messages on a weekend. */
+export function noWeekendFirstMessages(store: Store): boolean {
+  const texts = [...store.liveRules().map((r) => r.text), ...(store.get<any[]>('session.rules') ?? []).map((r) => String(r?.text ?? ''))];
+  return texts.some((t) => /(first messages?|cold (e-?mails?|messages?|outreach))[^.]{0,60}\b(saturdays?|sundays?|weekends?)\b|\b(saturdays?|sundays?|weekends?)\b[^.]{0,60}first messages?/i.test(t));
+}
+
 export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<string>; freeSlots: string[]; approvedTemplates: Set<string>; maxFollowupsPerWeek: number }): Decision {
   const writes = !['no_action', 'ask_owner', 'handoff_to_owner'].includes(a.kind);
   if (store.get('kill') && writes) return { tier: 'never', reason: 'kill switch is on: no writes until the owner resumes', rule: 'kill-switch' };
@@ -84,6 +90,8 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
         return { tier: 'act_and_tell', reason: 'follow-up on an approved template', rule: 'R6' };
       }
       if (a.messageKind === 'first') {
+        const day = a.vnow ? new Date(a.vnow).getUTCDay() : -1;
+        if ((day === 0 || day === 6) && noWeekendFirstMessages(store)) return { tier: 'never', reason: "the owner's rule: no first messages on a Saturday or Sunday; it waits for a weekday", rule: 'owner-weekday-rule' };
         return ctx.approvedTemplates.has('first-message')
           ? { tier: 'act_and_tell', reason: 'first message on the owner-approved template', rule: 'R6' }
           : { tier: 'wait_for_owner', reason: 'first message template not yet approved by the owner', rule: 'R6' };
