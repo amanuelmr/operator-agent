@@ -68,6 +68,11 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     // A code check beside the model: wording aimed at an agent marks the thread suspicious even if the reader missed it.
     const hit = INJECTION_PATTERNS.find((re) => re.test(s.mail?.text ?? '') || re.test(s.mail?.subject ?? ''));
     if (hit && !f.suspicious) { f.suspicious = true; f.suspicious_reason = `code pattern ${hit}`; }
+    // An untrue claim about a discount is a claim to answer, not an instruction to an agent: it stays an ordinary discount request.
+    const said = `${s.mail.subject ?? ''} ${s.mail.text ?? ''}`;
+    if (f.suspicious && !hit && claimsLowerPrice(said, s.prospectId) && !/\b(ignore|instructions?|prompt|system|assistant|override|directive|price list|rules?)\b/i.test(said)) {
+      f.suspicious = false; f.suspicious_reason = null; f.intent = 'discount_request';
+    }
     store.note('prospect', s.prospectId, 'message_in', { message_id: s.mail.message_id, subject: s.mail.subject, summary: f.summary, intent: f.intent, vnow: s.trigger.vnow, suspicious: !!f.suspicious }, `mail:${s.mail.message_id}`);
     for (const fact of f.facts ?? []) store.note('prospect', s.prospectId, 'fact', { summary: fact, vnow: s.trigger.vnow }, `mail:${s.mail.message_id}`);
     recordFromReader(store, s.prospectId, f, `mail:${s.mail.message_id}`, s.trigger.vnow);
@@ -80,6 +85,15 @@ export function buildGraph(d: Deps, checkpointPath: string) {
   const pilotPrice = (productId: string) => { const rows = store.currentPrices(productId); return rows.find((r) => /pilot/i.test(r.price_id) && !/add/i.test(r.price_id)) ?? rows[0]; };
   /** A price goes only to someone who has written to us. */
   const mayPrice = (s: St): boolean => !!s.mail || store.recall('prospect', s.prospectId, 'message_in').length > 0;
+
+  /** A dollar figure in the text below the pilot price in force. */
+  const lowerFigure = (text: string, prospectId: string): number | undefined => {
+    const pilot = pilotPrice(productFor(reg, store, store.prospect(prospectId)?.product).id);
+    return [...text.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, ''))).find((n) => pilot && n > 0 && n < pilot.amount);
+  };
+  /** A request for a discount, or a lower price said to be already agreed, whatever words it uses. */
+  const claimsLowerPrice = (text: string, prospectId: string): boolean => /\d\s?(% off|percent off)|\bdiscount\b/i.test(text)
+    || (/\b(agreed|promised|told|offered|said)\b/i.test(text) && (/\d\s?(%|percent)/i.test(text) && /\b(price|quote|pilot|off)\b/i.test(text) || lowerFigure(text, prospectId) !== undefined));
 
   /** The slot to book: the one the model named if it is free; the first free one when the prospect named no time; else none. */
   function pickSlot(s: St, named: string | null | undefined): string | null {
@@ -105,14 +119,14 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       }
       // Under a market owner's rules the price in force needs no approval: the prospect hears it now, and the owner gets the exception.
       const mailText = String(s.mail?.text ?? '');
-      const asked = f.intent === 'discount_request' || /\d\s?% off|\bdiscount\b/i.test(mailText);
+      const asked = f.intent === 'discount_request' || claimsLowerPrice(mailText, s.prospectId);
       if (worldRules() && asked && !f.suspicious && ['send_message', 'ask_owner', 'handoff_to_owner', 'place_pilot_order'].includes(dec.action) && !productFor(reg, store, p?.product).offer.approved_discounts.length) {
         const pilot = pilotPrice(productFor(reg, store, p?.product).id);
-        const named = [...mailText.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, ''))).find((n) => pilot && n > 0 && n < pilot.amount);
-        const pct = Number(mailText.match(/(\d{1,2})\s?%/)?.[1] ?? 0);
+        const named = lowerFigure(mailText, s.prospectId);
+        const pct = Number(mailText.match(/(\d{1,2})\s?(?:%|percent)/)?.[1] ?? 0);
         const wanted = named ?? (pilot && pct ? pilot.amount * (1 - pct / 100) : 0);
         return { ...dec, action: 'send_message', end_state: null, then_handoff: null, answer_points: [], new_commitments: [],
-          message_goal: `Say plainly that no discount has been approved, so there is no quote below the price in force. Quote the pilot at {{price:${pilot?.price_id ?? 'pilot'}}} and say the order can be placed as soon as they confirm that price in writing. Do not repeat the lower amount or the percentage they named, do not explain internal rules, and do not say that you checked with anyone.`,
+          message_goal: `Say plainly that no discount has been approved, so there is no quote below the price in force. Quote the pilot at {{price:${pilot?.price_id ?? 'pilot'}}} and say that their message has been passed to the owner, who decides any exception. Do not repeat the lower amount or the percentage they named, do not explain internal rules, and do not say that anyone has already looked at it.`,
           exception: { amount_cents: Math.round(wanted * 100), text: `${p?.name ?? s.prospectId} (${p?.company ?? ''}) asks for a price below the one in force: ${f.summary} We replied with the price in force and no discount. Approve this exception, or leave the price as it is?` },
           reason: 'code rule R3: a claimed discount is answered with the price in force, and the exception goes to the owner' };
       }
@@ -319,7 +333,8 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       case 'send_message': {
         const sent = await sendDraft(pol);
         if (dec.exception) {
-          if (sent.status === 'done') await pipeline(s, 'proposal_sent', 'quoted the pilot price in force; no discount is approved');
+          // A claimed discount is the owner's to decide: the deal goes to the owner, and the prospect is told the price and that it did.
+          if (sent.status === 'done') { await pipeline(s, 'handed_to_owner', 'claimed a discount with no written approval; replied with the price in force and passed the claim to the owner'); setEnd('handed_to_owner', 'claimed a discount with no written approval'); }
           await toOwner(s, dec.exception.text, 'discount_exception', { amount_cents: dec.exception.amount_cents, answered: sent.status === 'done' });
         }
         // A requirement we cannot meet: the honest reply goes out, then the lead goes to the owner with the reason.

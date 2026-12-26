@@ -614,3 +614,23 @@ test('the owner\'s people are asked one at a time, and a failed refresh keeps th
   await sys.refreshMarket('2027-01-04T09:00:00Z');
   assert.equal(sys.store.get<any[]>('session.people')!.filter((x) => x.kind === 'prospect').length, 4);
 });
+
+test('when the verifier service refuses calls, the check runs on the main model and the result says so', async () => {
+  const { Llm } = await import('../src/llm.ts');
+  const { sys } = make(new FakeWorld());
+  const env = { LLM_BASE_URL: 'https://main.test', LLM_API_KEY: 'k', LLM_MODEL: 'main-model', LLM2_BASE_URL: 'https://second.test', LLM2_API_KEY: 'k', LLM2_MODEL: 'check-model' } as any;
+  const llm = new Llm(sys.store, { capUsd: 1, env });
+  const hosts: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => {
+    hosts.push(new URL(String(url)).host);
+    return String(url).includes('second.test') ? new Response('{}', { status: 429 }) : new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 });
+  }) as any;
+  try {
+    const ask = (stepKey: string) => llm.json({ route: 'verifier', agentId: 'verifier', system: 's', user: 'u', maxTokens: 50, stepKey });
+    assert.equal((await ask('a')).model, 'main-model');
+    assert.deepEqual(hosts, ['second.test', 'second.test', 'main.test']);
+    assert.equal((await ask('b')).model, 'main-model');
+    assert.equal(hosts.length, 4);
+  } finally { globalThis.fetch = real; }
+});

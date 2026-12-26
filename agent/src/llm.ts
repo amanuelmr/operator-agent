@@ -35,7 +35,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Waits after HTTP 429: about 20 s in all, inside the 55 s answer budget. */
 const RATE_LIMIT_WAITS_MS = [1_500, 3_000, 6_000, 9_000];
 
+/** After the verifier's service has refused a call, how long the main service is used for checks before it is tried again. */
+const REFUSED_FOR_MS = 120_000;
+
 export class Llm {
+  private refusedUntil = 0;
   private routes: Record<'main' | 'verifier', Route>;
   private store: Store;
   private opts: { capUsd: number; fake?: Fake | null; env?: NodeJS.ProcessEnv };
@@ -72,11 +76,15 @@ export class Llm {
       return { ...res, replayed: false, ms: Date.now() - t0 };
     }
     if (this.spent() >= this.opts.capUsd) throw new SpendCapReached(`model spend cap $${this.opts.capUsd} reached`);
-    const route = this.routes[p.route];
-    if (!route.baseUrl || !route.apiKey || !route.models.length) throw new Error(`model route ${p.route} is not configured`);
+    const own = this.routes[p.route];
+    if (!own.baseUrl || !own.apiKey || !own.models.length) throw new Error(`model route ${p.route} is not configured`);
+    // The verifier has a second service: when its own refuses calls, the check runs on the main model. The trace names the model used.
+    const second = p.route === 'verifier' && this.routes.main.baseUrl && this.routes.main.apiKey && this.routes.main.baseUrl !== own.baseUrl ? this.routes.main : null;
+    const tries = [...(second && Date.now() < this.refusedUntil ? [] : own.models.map((model) => ({ route: own, model }))), ...(second ? second.models.map((model) => ({ route: second, model })) : [])];
 
     let lastErr: Error | null = null;
-    for (const model of route.models) {
+    for (const { route, model } of tries) {
+      const waits = second && route === own ? RATE_LIMIT_WAITS_MS.slice(0, 1) : RATE_LIMIT_WAITS_MS;
       let limited = 0; // rate-limit waits do not use up the ordinary attempts
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
@@ -95,13 +103,14 @@ export class Llm {
             signal: AbortSignal.timeout(p.timeoutMs ?? 45_000),
           });
           const body: any = await res.json().catch(() => ({}));
-          if (res.status === 429 && limited < RATE_LIMIT_WAITS_MS.length) {
+          if (res.status === 429 && limited < waits.length) {
             const asked = Number(res.headers.get('retry-after')) * 1000;
-            const wait = RATE_LIMIT_WAITS_MS[limited++];
+            const wait = waits[limited++];
             attempt--;
             await sleep(asked > 0 ? Math.min(Math.max(asked, wait), 10_000) : wait);
             continue;
           }
+          if (res.status === 429 && second && route === own) { this.refusedUntil = Date.now() + REFUSED_FOR_MS; lastErr = new Error('HTTP 429'); break; }
           if (res.status === 429 || res.status >= 500) throw Object.assign(new Error(`HTTP ${res.status}`), { retry: true });
           if (!res.ok) throw new Error(`HTTP ${res.status}: ${JSON.stringify(body).slice(0, 200)}`);
           const text: string = body.choices?.[0]?.message?.content ?? '';

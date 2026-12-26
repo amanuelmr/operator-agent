@@ -142,6 +142,10 @@ export function openStore(path: string) {
     setIntent(key: string, status: Intent['status'], result?: unknown): void {
       db.prepare('UPDATE intents SET status = ?, result_json = COALESCE(?, result_json), updated_at = ? WHERE key = ?').run(status, result === undefined ? null : j(result), now(), key);
     },
+    /** Changes what a not-yet-sent intent will do (a call moved to a later slot). */
+    setPendingArgs(key: string, args: unknown): void {
+      db.prepare("UPDATE intents SET args_json = ?, updated_at = ? WHERE key = ? AND status = 'pending'").run(j(args), now(), key);
+    },
     /** Moves an intent from one status to another only if it is still in the first: the send lock. */
     claimIntent(key: string, from: Intent['status'], to: Intent['status']): boolean {
       const r = db.prepare('UPDATE intents SET status = ?, updated_at = ? WHERE key = ? AND status = ?').run(to, now(), key, from);

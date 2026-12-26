@@ -5,7 +5,7 @@
 //                  from its checkpoint; a repeat returns the first answer
 //   status / stop: state, and the kill switch (no world writes after stop)
 
-import { openSlots } from './world/market.ts';
+import { openSlots, slotLabel } from './world/market.ts';
 import { decide, evidencePercents, postProblems, ruleLeaks, needsSizeApproval, sizeLimitIn } from './policy.ts';
 import { join } from 'node:path';
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -207,7 +207,7 @@ export class OperatorSystem {
     const limitPct = evidencePercents(product.limits.map((claim) => ({ claim })));
     const ids = product.evidence.map((e) => e.id);
     let problems: string[] = [];
-    for (let n = 0; n < 2; n++) {
+    for (let n = 0; n < 3; n++) {
       const d = await this.exec.run('writer', {
         voice: this.reg.owner.voice, recipient: "engineering leaders who follow the owner's LinkedIn page",
         message_goal: `This is a public LinkedIn post, not an email: no greeting, no sign-off, no person or company named, no price. Say who ${product.name} is for and what it does, and invite readers to book a short call.${problems.length ? ` Fix these problems from the last draft: ${problems.join('; ')}` : ''}`,
@@ -423,6 +423,7 @@ export class OperatorSystem {
       let summary = '';
       let status: 'handled' | 'ignored' | 'accepted' = 'handled';
       const before = new Set(this.store.intents().map((i) => i.key));
+      const waiting = new Set(this.store.intents({ status: 'pending' }).map((i) => i.key));
       let ack: string | undefined;
       if (this.store.get('kill')) {
         status = 'ignored';
@@ -439,6 +440,8 @@ export class OperatorSystem {
           default: status = 'ignored'; summary = `unknown event kind ${t.kind}`;
         }
       }
+      // Whatever a service refused earlier is tried again with every event, not only on the next tick.
+      if (t.kind !== 'tick' && waiting.size && !this.store.get('kill')) await this.retryPending(t, waiting);
       // The answer states what this event changed: the outcome as ack, and every world action it made with its status.
       ack = this.lastAck; this.lastAck = undefined;
       if (ack) summary = `outcome ${ack}: ${summary}`;
@@ -511,6 +514,28 @@ export class OperatorSystem {
     return `${p?.name ?? pid} [${pid}${p?.company ? `, ${p.company}` : ''}]${p?.end_reason ? ` (${p.end_reason})` : ''}; step ${o?.action ?? 'no action'} -> ${o?.status ?? o?.tier ?? ''}${o?.refused ? ` (refused: ${o.refused})` : ''}`;
   }
 
+  /** Actions a service refused as "not now" are tried again; a call whose time has passed moves to the next free slot. */
+  private async retryPending(t: Trigger, only?: Set<string>): Promise<void> {
+    for (const i of this.store.intents({ status: 'pending' }).filter((x) => x.kind !== 'ask_person' && (!only || only.has(x.key))).slice(0, 10)) {
+      if (i.kind === 'call' && !this.policyCtx().freeSlots.includes(i.args.at)) {
+        const next = this.policyCtx().freeSlots[0];
+        if (!next) continue;
+        this.store.setPendingArgs(i.key, { ...i.args, at: next });
+      }
+      const r = await this.outbox.execute(i.key);
+      if (i.kind !== 'call' || r.status !== 'done' || !i.args.prospect) continue;
+      const at = this.store.intent(i.key)!.args.at;
+      const p = this.store.prospect(i.args.prospect);
+      if (p?.end_state !== 'pilot_ordered') this.store.upsertProspect({ id: i.args.prospect, end_state: 'call_booked', end_reason: `call booked for ${slotLabel(at)}`, stage: 'call_booked' });
+      // The person hears the time, as they would have if the calendar had been up.
+      const pol = decide(this.store, { kind: 'send_message', to: i.args.with, prospectId: i.args.prospect, messageKind: 'reply', body: '', vnow: t.vnow }, this.policyCtx());
+      if (pol.tier !== 'act_and_tell') continue;
+      const key = `email:${i.args.prospect}:call-booked`;
+      this.store.putIntent({ key, kind: 'email', target: i.args.with, args: { to: i.args.with, subject: 'Your call is booked', body: `Hi ${String(p?.name ?? '').split(' ')[0]},\n\nYour call is booked for ${slotLabel(at)}. If that time does not suit you, reply here and we will find another.\n\nBest regards,\nSales assistant`, product: p?.product, prospect: i.args.prospect, message_kind: 'reply', summary: 'call confirmed' }, status: 'pending', tier: pol.tier, reason: 'confirm a call booked on a retry', vnow: t.vnow });
+      await this.outbox.execute(key);
+    }
+  }
+
   /** The heartbeat: acts only when something needs it. */
   private async onTick(t: Trigger): Promise<string> {
     const notes: string[] = [];
@@ -523,7 +548,7 @@ export class OperatorSystem {
     // Settle and retry outward actions.
     const rec = await this.outbox.recover(['sending', 'unknown']);
     if (rec.length) notes.push(`recovered ${rec.length}`);
-    for (const i of this.store.intents({ status: 'pending' }).filter((x) => x.kind !== 'ask_person').slice(0, 10)) await this.outbox.execute(i.key);
+    await this.retryPending(t);
     notes.push(...(await this.settleApprovals(t)));
     // A question still without an answer is asked again beside the tick, so a slow person never holds the tick up.
     if (!this.inflight.has('ask:rules')) this.track('ask:rules', this.askForRules(t.vnow).catch((e) => this.log('ask.failed', { error: (e as Error).message })));
