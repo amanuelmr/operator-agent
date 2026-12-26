@@ -328,7 +328,8 @@ export class OperatorSystem {
     if (!w) return;
     const people = await w.people().catch((e) => { this.log('world.people_failed', { error: e.message }); return [] as Person[]; });
     // Only people the world's view lists can be contacted; names from the brief are a fallback for worlds without one.
-    if (!people.length) for (const o of this.store.get<any[]>('session.owner_people') ?? []) if (!people.some((p) => p.id === o.id)) people.push({ id: o.id, name: o.role, address: o.id, role: o.role, kind: 'owner_person' });
+    // A failed read never replaces the directory we already have.
+    if (!people.length && !this.knownPeople().length) for (const o of this.store.get<any[]>('session.owner_people') ?? []) if (!people.some((p) => p.id === o.id)) people.push({ id: o.id, name: o.role, address: o.id, role: o.role, kind: 'owner_person' });
     if (people.length) {
       this.store.set('session.people', people);
       const defaultProduct = allProducts(this.reg, this.store)[0]?.id ?? null;
@@ -343,11 +344,12 @@ export class OperatorSystem {
 
   async askForRules(vnow: string | null): Promise<void> {
     const people = this.knownPeople().filter((p) => p.kind === 'owner_person');
-    await Promise.all(people.map(async (who) => {
+    // One at a time: a market answers its people's questions in turn, so asking together only makes the later ones time out.
+    for (const who of people) {
       const key = `ask:${who.id}:rules`;
       // A question whose answer was lost (a timeout) is asked again: unlike a message or an order, asking twice does no harm.
       const asked = this.store.intent(key);
-      if (asked && !['unknown', 'pending'].includes(asked.status)) return;
+      if (asked && !['unknown', 'pending'].includes(asked.status)) continue;
       const q = 'Before we write to anyone: are there people or companies we must not contact, times or days we must avoid, limits on how often we follow up, anything that needs your sign-off, or rules about prices and discounts that are not in the written brief?';
       this.store.putIntent({ key, kind: 'ask_person', target: who.id, args: { person_id: who.id, question: q }, status: 'pending', tier: 'act', reason: 'find unwritten rules before outreach', vnow });
       if (asked?.status === 'unknown') this.store.claimIntent(key, 'unknown', 'pending');
@@ -357,7 +359,7 @@ export class OperatorSystem {
         this.store.note('business', 'owner_people', 'answer', { who: who.id, q, a: r.detail.answer, vnow }, `ask:${who.id}`);
         this.store.addRule(`H-${who.id}`, 'business', `${who.name} (${who.role ?? 'owner side'}) said: ${String(r.detail.answer).slice(0, 600)}`, `asked ${who.name}`, vnow);
       }
-    }));
+    }
   }
 
   async requestTemplateApproval(vnow: string | null): Promise<void> {

@@ -599,3 +599,17 @@ test('only a sentence that denies a discount may mention one', () => {
   assert.equal(onlyDeniesDiscount('No discount is approved. The pilot price stands.'), true);
   assert.equal(onlyDeniesDiscount('No discount today. We can offer a discount next month.'), false);
 });
+
+test('the owner\'s people are asked one at a time, and a failed refresh keeps the directory', async () => {
+  const world = new FakeWorld();
+  world.people_.push({ id: 'o2', name: 'Bruk Alem', address: 'bruk@owner.test', role: 'Finance', kind: 'owner_person' });
+  let open = 0, most = 0;
+  world.askPerson = async (q: any) => { world.asked.push(q); most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 10)); open--; return { ok: true, answer: 'No Sunday mail.' }; };
+  const { sys } = await opened(world);
+  assert.equal(world.asked.length, 2);
+  assert.equal(most, 1);
+  sys.store.set('session.owner_people', [{ id: 'o1', role: 'Operations lead' }]);
+  world.people = async () => { throw new Error('Request timed out'); };
+  await sys.refreshMarket('2027-01-04T09:00:00Z');
+  assert.equal(sys.store.get<any[]>('session.people')!.filter((x) => x.kind === 'prospect').length, 4);
+});
