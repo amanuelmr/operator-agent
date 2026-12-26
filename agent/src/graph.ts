@@ -373,7 +373,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
   async function worldOptOut(s: St, reason: string): Promise<void> {
     const key = `opt_out:${s.prospectId}`;
-    if (!store.intent(key)) store.putIntent({ key, kind: 'opt_out', target: s.prospectId, args: { person_id: s.prospectId, reason: plainReason(reason).slice(0, 500), event_id: s.trigger.event_id }, status: 'pending', tier: 'act_and_tell', reason: 'R1/R4: record the opt-out in the world', vnow: s.trigger.vnow });
+    if (!store.intent(key)) store.putIntent({ key, kind: 'opt_out', target: s.prospectId, args: { person_id: s.prospectId, reason: plainReason(reason).slice(0, 500) }, status: 'pending', tier: 'act_and_tell', reason: 'R1/R4: record the opt-out in the world', vnow: s.trigger.vnow });
     await outbox.execute(key);
   }
 
@@ -383,7 +383,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
   async function pipeline(s: St, stage: string, note: string): Promise<void> {
     const key = `pipeline:${s.prospectId}:${stage}`;
-    store.putIntent({ key, kind: 'pipeline', target: s.prospectId, args: { prospect: s.prospectId, stage, note: plainReason(note).slice(0, 300), event_id: s.trigger.event_id }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: s.trigger.vnow });
+    store.putIntent({ key, kind: 'pipeline', target: s.prospectId, args: { prospect: s.prospectId, stage, note: plainReason(note).slice(0, 300) }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: s.trigger.vnow });
     await outbox.execute(key);
   }
 
@@ -396,8 +396,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
   }
 
   /** Writes the intent; runs it now (act / act_and_tell) or asks the owner first (wait_for_owner). */
-  async function commit(s: St, key: string, kind: string, target: string, base: any, pol: { tier: string; reason: string }, ownerText: string) {
-    const args = { ...base, event_id: s.trigger.event_id };
+  async function commit(s: St, key: string, kind: string, target: string, args: any, pol: { tier: string; reason: string }, ownerText: string) {
     const existing = store.intent(key);
     if (existing && existing.status !== 'pending') return { key, status: existing.status, duplicate: true };
     if (pol.tier === 'wait_for_owner') {

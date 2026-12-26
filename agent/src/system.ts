@@ -336,7 +336,7 @@ export class OperatorSystem {
       const t = { event_id: e.event_id, kind: e.kind, vnow: e.virtual_now ?? null, payload: e.payload ?? {} };
       const killed = !!this.store.get('kill');
       const answer = killed
-        ? { event_id: e.event_id, status: 'ignored', summary: 'stopped by the owner: no writes until resumed', usage: { cost_usd: 0 } }
+        ? { event_id: e.event_id, status: 'ignored', summary: 'stopped by the owner: no writes until resumed', usage: { cost_usd: '0' } }
         : { event_id: e.event_id, status: 'accepted', ack: true, summary: `accepted ${e.kind}; acting on it next, in arrival order` };
       this.store.setEventAnswer(e.event_id, answer);
       if (killed) { this.store.markEvent(e.event_id, 'done'); return answer; }
@@ -391,8 +391,9 @@ export class OperatorSystem {
       const acts = this.store.intents().filter((i) => !before.has(i.key)).map((i) => `${i.kind} ${i.target ?? ''} ${i.status}`.replace(/\s+/g, ' ').trim());
       if (acts.length) summary += `. World actions: ${acts.join('; ')}`;
       else if (status === 'handled') summary += '. World actions: none';
+      // The cost is text: Sim Hours cannot store a decimal number in a reply and saves the whole reply as empty.
       // ack is a boolean: true once the event's work is done. The outcome itself goes in the summary.
-      const answer = { event_id: t.event_id, status, ...(status === 'handled' ? { ack: true } : {}), summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
+      const answer = { event_id: t.event_id, status, ...(status === 'handled' ? { ack: true } : {}), summary: summary.slice(0, 2000), usage: { cost_usd: (this.llm.spent() - usage0).toFixed(6) } };
       this.store.finishEvent(t.event_id, 'done', answer);
       return answer;
     } catch (err) {
@@ -656,7 +657,7 @@ export class OperatorSystem {
     const text = String(pr.out.customer_update ?? '').trim();
     if (!text || !p?.address) return `order ${orderId} recorded`;
     const key = `email:${pid}:order:${orderId}:${stage}`;
-    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${stage}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${stage}`, event_id: t.event_id, approved_discounts: [], fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))) }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
+    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${stage}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${stage}`, approved_discounts: [], fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))) }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
     const r = await this.outbox.execute(key);
     return `order ${orderId}: ${stage}, customer told (${r.status})`;
   }

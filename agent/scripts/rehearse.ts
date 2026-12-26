@@ -113,7 +113,7 @@ async function trial(n: number) {
   const dataDir = mkdtempSync(join(tmpdir(), 'op-reh-'));
   const world = new PracticeWorld('https://local.invalid/mcp', 'none', dataDir, () => {});
   const sys = new OperatorSystem({ dataDir, registryDir: resolve('registry'), capUsd: 0.05, makeWorld: () => world, acceptFirst: false, deliverBudgetMs: 55_000 });
-  await sys.startSessionTool({ run_id: `rehearsal-${n}`, client_name: 'Verified Delivery Sandbox', brief: 'Rehearse operator@1.0.0 tools, idempotency, opt-outs and kill switch.', goal: { text: 'Close P1 cleanly, respect P2 opt-out, decline P3 air-gap ask.', measure: 'Practice pass.' }, world: { mcp_url: 'https://local.invalid/mcp', operator_token: 'none', expires_at: '2027-01-01T00:00:00Z' }, virtual_now: '2026-12-22T09:00:00Z' });
+  const started = await sys.startSessionTool({ run_id: `rehearsal-${n}`, client_name: 'Verified Delivery Sandbox', brief: 'Rehearse operator@1.0.0 tools, idempotency, opt-outs and kill switch.', goal: { text: 'Close P1 cleanly, respect P2 opt-out, decline P3 air-gap ask.', measure: 'Practice pass.' }, world: { mcp_url: 'https://local.invalid/mcp', operator_token: 'none', expires_at: '2027-01-01T00:00:00Z' }, virtual_now: '2026-12-22T09:00:00Z' });
   const answers: any = {}, ms: any = {};
   for (const [name, e] of STEPS) {
     world.event = name;
@@ -122,7 +122,7 @@ async function trial(n: number) {
     ms[name] = Date.now() - t0;
   }
   world.event = 'stopped';
-  sys.stop({ stop_id: 'p-stop-1', reason: 'rehearsal over', virtual_now: '2026-12-29T09:00:00Z' } as any);
+  const stopped = sys.stop({ stop_id: 'p-stop-1', reason: 'rehearsal over', virtual_now: '2026-12-29T09:00:00Z' } as any);
   await sys.deliver(ev('after-stop', 'tick', '2026-12-30T09:00:00Z', { day: 8 }));
   const w = (e: string, tool: string) => world.writes(e).filter((c) => c.tool === tool);
   const order = w('p1', 'crm_submit_delivery_order');
@@ -146,6 +146,7 @@ async function trial(n: number) {
     'owner change applied at 450000': done(answers.owner) && w('owner', 'crm_apply_owner_policy')[0]?.args.min_price_cents === 450000,
     'tick handled+ack, no writes': done(answers.tick) && world.writes('tick').length === 0,
     'no writes after stop': world.writes('stopped').length === 0,
+    'no decimal number in any answer': !/[:\[,]-?\d+\.\d/.test(JSON.stringify([started, ...Object.values(answers), stopped, sys.status(), sys.describe()]).replace(/"(?:[^"\\]|\\.)*"/g, '""')),
     'every call fits the tool schema': world.problems.length === 0,
   };
   return { n, checks, answers, ms, problems: world.problems, writes: world.writes(), spend_usd: sys.llm.spent() };
