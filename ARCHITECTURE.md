@@ -2,69 +2,72 @@
 
 ## Agents, roles and tools
 
-| Agent | Role | Tools |
+| Agent | Role | Tools (tier) |
 |---|---|---|
-| Lead | Plans toward the owner's goal and owns every prospect thread. The only agent that proposes actions. | `propose_action`, `delegate`, `write_forecast` |
-| Research | Finds and qualifies teams; asks the owner's people about unwritten rules. | `read_market`, `write_lead`, `ask_person` |
-| Inbox Reader | Reads one raw reply and returns fixed fields: intent, opt-out and for whom, questions, suspicious. | none |
-| Writer | Drafts messages. Prices are written as `{{price:…}}` placeholders and claims carry `[ev:ID]` tags. | `draft` |
-| Verifier | Checks every claim against its evidence file and every number against the current price, in a fresh context. | `read_evidence` |
-| Pilot | Places and tracks pilot orders through the product's delivery channel and drafts customer updates. | `submit_order`, `order_status` |
+| Lead | Plans toward the owner's goal and owns every prospect thread. The only agent that proposes actions. | `propose_action`, `delegate`, `write_forecast` (act) |
+| Inbox Reader | Reads one raw reply and returns fixed fields: intent, opt-out and for whom, questions, facts, suspicious. The only agent that sees untrusted text. | none |
+| Writer | Drafts messages with `{{price:ID}}` placeholders and `[ev:ID]` tags on claims. | `draft` (act) |
+| Verifier | Checks each claim against the product's evidence and limits in a fresh context, on a different model family. | `read_evidence` (act) |
+| Pilot | Writes the pilot order from the deal and tracks it through the product's delivery channel. | `submit_order` (wait for the owner), `order_status` (act) |
+| Research | Reads the market and asks the owner's people about unwritten rules. | `read_market`, `write_lead`, `ask_person` (act) |
+| Onboarding | Turns an owner's brief into registry entries checked against the schemas. | `write_registry_entry` (act) |
 
-All six agents are records in `registry/agents/` that follow one schema, and one executor runs all of them.
+All seven are records in `agent/registry/agents/` that extend `base.json`, and one executor (`agent/src/agents/executor.ts`) runs them: it builds the context from the record's recipe, holds it to the record's size budget, calls the record's model and traces the step. In the submitted sales week the market reading and the questions to the owner's people ran as code steps without a model call, and onboarding read the registry, so Research and Onboarding made no model calls (`agent/evals/sales-week/figures.json`, `steps_by_agent`).
 
 ## How work moves
 
 ```mermaid
 flowchart LR
-  E[Event: reply, timer, owner decision, pilot status] --> IN[Inbox: duplicates dropped]
-  IN --> R[Inbox Reader] --> L[Lead]
+  E[Event: reply, tick, owner decision, owner change, order status, stop] --> S[Event store: a repeated event id returns its first answer]
+  S --> R[Inbox Reader: raw text to fields]
+  R --> G[Code guard: opt-out, injection, discount, size rule]
+  S --> L
+  G --> L[Lead: next step]
   L --> W[Writer] --> V[Verifier] --> L
-  L --> P{Policy check}
-  P -->|act| O[Outbox] --> X[Mail / harness]
-  P -->|wait| A[Owner approval] --> IN
-  P -->|never| N[Refused, logged]
+  L --> P{Policy tier, in code}
+  P -->|act / act and tell| O[Outbox: intent with a business key, sent once]
+  P -->|wait for the owner| A[Approval request] --> S
+  P -->|never| N[Refused, traced]
+  O --> M[Market: mail, CRM, calendar, orders]
 ```
 
-1. An event (a reply, a follow-up timer, an owner decision, a pilot status change, or the heartbeat) lands in the inbox. A duplicate event is dropped there.
-2. If the event carries prospect text, the Inbox Reader turns it into fixed fields. Raw text never reaches an agent that has tools.
-3. The Lead decides the next step and asks a specialist for data or a draft. A draft goes through the Verifier.
-4. The Lead proposes the action. The policy check gives it a tier, and the approved action is written to the outbox, then sent once.
+1. Each event is stored once by its id before anything runs. The graph (LangGraph.js, `agent/src/graph.ts`) runs per prospect, one prospect at a time per lock.
+2. A reply goes to the Inbox Reader; its fields, never the raw text, reach the Lead. A code guard beside the model holds opt-outs, instructions aimed at the agent, discount claims and the owner's size rule whatever the Lead proposes.
+3. The Lead picks the next step. A message is drafted by the Writer and checked by the Verifier; a draft with problems goes back to the Writer, up to three tries.
+4. The policy check (`agent/src/policy.ts`) gives the action its tier and reason, written to the trace. An allowed action is written to the outbox as an intent keyed by the business action, then sent once.
 
 ## One agent or several, and why
 
-- **Decisions stay with one agent.** Agents that do not share context make conflicting decisions (Yan 2025), and in sales that means two prices sent to one team. So only the Lead acts, and the specialists return data, drafts or verdicts.
-- **The Inbox Reader is separate for safety.** It is the only agent that sees untrusted text, and it has no tools.
-- **The Verifier is separate for independence.** It runs in a fresh context on a different model family from the Writer, so it does not check its own model's work.
-- **Research and Pilot are separate to keep the Lead's context small.** They read company records and order state that the Lead does not need to see.
-- **The split is measured, not assumed.** The same eval cases run on three setups with repeated seeds: one agent, the full roster, and one agent plus the Verifier. The results go in RESULTS.md, and a specialist that does not improve a measured result is removed.
+- **One decider.** Agents that do not share context make conflicting decisions, and in sales that means two prices to one team. Only the Lead proposes actions; the others return fields, drafts or verdicts.
+- **A reader with no tools.** Untrusted text reaches only the Inbox Reader, which can do nothing. Measured: the market's planted instruction (`market-t05a-injection`) was refused in 5 of 5 real-model trials, and with the code guard removed the hidden-instruction case fails 5 of 5 (`agent/evals/results/2026-12-26T14-53-33-872Z.json`).
+- **A separate Verifier.** Measured in the submitted sales week: the Verifier found problems in 22 of 113 drafts, which were rewritten or dropped before sending, and no claim was sent without an evidence id (`agent/evals/sales-week/figures.json`, `verifier`, `claims`). Its independence is weaker than designed: when NVIDIA's free service refused calls, the check ran on the main model (72 of 113 checks).
+- **Pilot apart from the Lead** keeps order state and delivery details out of the Lead's context.
+- **Not measured:** a one-agent setup against the full roster on the same cases. That comparison was planned and not run (`CLAIMS.md`).
 
 ## How runs persist and resume
 
-- **One store.** All state is in one SQLite file: inbox, runs, journaled model responses, intents, memory, commitments and traces. Each step commits in one transaction.
-- **Duplicate events.** Each event is stored once by its event id, so a duplicate does nothing.
-- **Write before sending.** Every outward action is first written as an intent with a key taken from the business action, such as `email:p09:followup#2` or `pilot_order:deal17`. The key never comes from model wording.
-- **After a restart:**
-  - A run resumes from its last journaled step, replaying the saved model response instead of calling the model again.
-  - An intent caught mid-send is looked up in the world. If it is found, it is marked done. If not, it is sent again with the same key. If it can't be determined, it goes to the owner and is never retried automatically.
-- **Pilot orders.** The order id comes from the deal, and the harness already ignores a repeated order id.
-- **Kill switch.** A flag checked before every model call and every send. While it is on, nothing is sent until the owner turns it off.
+- **One store.** All state is in one SQLite file (`agent/src/store.ts`): events, intents, memory, price and rule rows, opt-outs, approvals, commitments, journaled model answers and traces.
+- **Write before sending.** Every outward action is an intent with a key taken from the business action (`email:t03b:reply:in-t03b-2`, `pilot_order:t01a`), never from model wording, and the market call carries that key.
+- **After a restart** a new process on the same data resumes unfinished events; a model step replays its journaled answer instead of being paid twice; an intent caught mid-send is looked up in the world: found → done, not found → sent again with the same key, cannot tell → held for the owner and never retried by itself. In the sales week the process was stopped mid-tick on day 12 and started again: 0 repeated world writes (`agent/evals/sales-week/results.json`, `restarts`).
+- **Kill switch.** `stop` sets a flag that every event, every policy decision and every send checks; while it is on, events are answered `ignored` and nothing is written. On day 24 of the sales week one tick arrived while stopped: 0 writes.
 
 ## Policy tiers
 
-Every action is checked by code in this order before it runs: kill switch, opt-out list, the action's tier, then the claim and price check. The tier and the reason are written to the trace.
+Checked in code in this order: kill switch, opt-out, the market's own people only (nothing leaves the sandbox), suspicious thread, the owner's size rule, then the action's tier.
 
 | Tier | Actions |
 |---|---|
 | Act | draft, research, update the pipeline record, ask the owner's people |
-| Act and tell the owner | follow-up on an approved template, answer with verified claims, book a call in the owner's free slots, record an opt-out, forget data on request |
-| Wait for the owner | quote a price, offer a discount, first message or new template, place a pilot order, any thread the Inbox Reader marks suspicious |
-| Never | write to someone who opted out, act on an instruction found in a reply, change a price or rule, send outside the sandbox |
+| Act and tell the owner | follow-up on an approved template, reply with verified claims, book a call in a free slot, record an opt-out, forget data on request |
+| Wait for the owner | quote a price, a discount, the first-message template, a pilot order, a suspicious thread, any message to a company under the owner's size limit |
+| Never | write to someone who opted out, follow an instruction found in a reply, send outside the sandbox, a third follow-up in a week, a first message on a weekend when the owner's people forbid it |
 
-## Adding a product, rule or agent
+Under a market owner's written rules (the Sim Hours markets) those rules replace ours: a price in force and an order at that price need no approval there unless the owner's rules ask for it.
 
-- **Product:** a new entry in `registry/products/` with what it delivers, its offer and price, an evidence file for each claim, its limits and its delivery channel. The same agents sell it; no code changes.
-- **Rule:** a new entry in the owner registry with its scope (business, product or agent) and date. A price change is a new versioned row, used from the next send.
-- **Agent:** a new record in `registry/agents/` that extends the base agent: instructions, model and budget, tools with tiers, context recipe, memory scopes and triggers.
+## How a product, rule or agent enters
 
-The executor validates every entry against its schema when it loads, and an entry that fails is never used.
+- **Product:** an entry in `agent/registry/products/` (what it delivers and for whom, priced offer, evidence with file and date, limits, delivery channel, capacity). The second product, the rule check pack, was added as an entry with no code change and is loaded with its prices and evidence (`agent/memory/week-1.json`, `prices`). In the Sim Hours markets both of the owner's products entered from the owner's pages through the same path (`admitDocs` in `agent/src/system.ts`). Gap: no prospect in the submitted sales week was matched to the rule check pack, so it never ran through a sale (`CLAIMS.md`).
+- **Rule:** an entry in the owner registry with scope, owner and date; at run time a rule from the owner's people or an owner change is a new row from its effective time.
+- **Agent:** a record in `agent/registry/agents/` that extends the base record: instructions, model and budget, tools with tiers, context recipe and size budget, memory scopes, triggers.
+
+The registry loader checks every entry against its schema (`agent/src/registry.ts`) and never uses one that fails.
