@@ -1,0 +1,374 @@
+[
+  {
+    "file": "evals/rehearsal/2026-12-26T05-52-47-215Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:52:47.215Z",
+    "commit": "237579f",
+    "trials": 6,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 15,
+    "pass_hat_k": 0.938,
+    "failed_checks": [
+      "p1 one call booked"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T05-53-38-975Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:53:38.975Z",
+    "commit": "237579f",
+    "trials": 10,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 14,
+    "pass_hat_k": 0.875,
+    "failed_checks": [
+      "p3 one written decline",
+      "p3 handed_to_owner, reason says declined"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T05-54-41-734Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:54:41.734Z",
+    "commit": "237579f",
+    "trials": 20,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 14,
+    "pass_hat_k": 0.875,
+    "failed_checks": [
+      "p3 one written decline",
+      "p3 handed_to_owner, reason says declined"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T05-55-24-959Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:55:24.959Z",
+    "commit": "237579f",
+    "trials": 30,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 12,
+    "pass_hat_k": 0.75,
+    "failed_checks": [
+      "p3 answered handled+ack",
+      "p3 one written decline",
+      "p3 handed_to_owner, reason says declined",
+      "tick handled+ack, no writes"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T05-57-34-903Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:57:34.903Z",
+    "commit": "237579f",
+    "trials": 24,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 14,
+    "pass_hat_k": 0.875,
+    "failed_checks": [
+      "p3 one written decline",
+      "p3 handed_to_owner, reason says declined"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T05-59-28-563Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T05:59:28.563Z",
+    "commit": "237579f",
+    "trials": 30,
+    "crashed": 0,
+    "checks": 16,
+    "passed_in_all_trials": 16,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T06-25-28-360Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T06:25:28.360Z",
+    "commit": "32a55e2",
+    "trials": 24,
+    "crashed": 0,
+    "checks": 19,
+    "passed_in_all_trials": 18,
+    "pass_hat_k": 0.947,
+    "failed_checks": [
+      "order updates: accepted and live told once, building not"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T06-27-34-791Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T06:27:34.791Z",
+    "commit": "32a55e2",
+    "trials": 30,
+    "crashed": 0,
+    "checks": 19,
+    "passed_in_all_trials": 19,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T07-06-46-006Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T07:06:46.006Z",
+    "commit": "0b14779",
+    "trials": 30,
+    "crashed": 0,
+    "checks": 19,
+    "passed_in_all_trials": 19,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T07-16-56-798Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T07:16:56.798Z",
+    "commit": "16ac899",
+    "trials": 18,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T07-33-39-132Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T07:33:39.132Z",
+    "commit": "784e5db",
+    "trials": 12,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T07-47-53-922Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T07:47:53.922Z",
+    "commit": "7c440ca",
+    "trials": 6,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T07-52-56-661Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T07:52:56.661Z",
+    "commit": "841846e",
+    "trials": 12,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 21,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T10-26-26-878Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T10:26:26.878Z",
+    "commit": "9f50077",
+    "trials": 5,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 18,
+    "pass_hat_k": 0.857,
+    "failed_checks": [
+      "p3 answered handled+ack",
+      "p3 one written decline",
+      "p3 handed_to_owner, reason says declined"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T10-29-22-509Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T10:29:22.509Z",
+    "commit": "9f50077",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 21,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T12-29-00-961Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T12:29:00.961Z",
+    "commit": "64b6de9",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 0.952,
+    "failed_checks": [
+      "one post before the first mail, evidence cited, no price"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T12-31-31-533Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T12:31:31.533Z",
+    "commit": "64b6de9",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 21,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T12-43-17-974Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T12:43:17.974Z",
+    "commit": "64b6de9",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 21,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/2026-12-26T12-46-32-842Z.json",
+    "suite": "practice (scripts/rehearse.ts)",
+    "at": "2026-12-26T12:46:32.842Z",
+    "commit": "64b6de9",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 21,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T10-24-38-005Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T10:24:38.005Z",
+    "commit": "9f50077",
+    "trials": 3,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 17,
+    "pass_hat_k": 0.85,
+    "failed_checks": [
+      "small: asked the owner, nothing else",
+      "chat: approved order placed at $5,000 with the approval id",
+      "no refused world call"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T10-28-16-163Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T10:28:16.163Z",
+    "commit": "9f50077",
+    "trials": 4,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 18,
+    "pass_hat_k": 0.9,
+    "failed_checks": [
+      "price: answered with $4,000 and one quote",
+      "discount: one request to the owner with the amount"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T10-30-45-919Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T10:30:45.919Z",
+    "commit": "9f50077",
+    "trials": 3,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T10-33-01-212Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T10:33:01.212Z",
+    "commit": "803dce4",
+    "trials": 3,
+    "crashed": 0,
+    "checks": 20,
+    "passed_in_all_trials": 20,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T12-30-17-202Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T12:30:17.202Z",
+    "commit": "64b6de9",
+    "trials": 4,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 19,
+    "pass_hat_k": 0.905,
+    "failed_checks": [
+      "discount: price in force restated, no lower figure",
+      "discount: one request to the owner with the amount"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T12-34-49-015Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T12:34:49.015Z",
+    "commit": "64b6de9",
+    "trials": 4,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 17,
+    "pass_hat_k": 0.81,
+    "failed_checks": [
+      "every event answered handled+ack",
+      "colleague: recorded once and answered",
+      "call2: booked once when the calendar is back, before its time, and confirmed",
+      "both service faults happened, and no call timed out"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T12-41-48-834Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T12:41:48.835Z",
+    "commit": "64b6de9",
+    "trials": 3,
+    "crashed": 0,
+    "checks": 21,
+    "passed_in_all_trials": 13,
+    "pass_hat_k": 0.619,
+    "failed_checks": [
+      "every event answered handled+ack",
+      "call: first free slot this week booked once and confirmed",
+      "price: answered with $4,000 and one quote",
+      "discount: price in force restated, no lower figure",
+      "discount: one request to the owner with the amount",
+      "colleague: recorded once and answered",
+      "call2: booked once when the calendar is back, before its time, and confirmed",
+      "both service faults happened, and no call timed out"
+    ]
+  },
+  {
+    "file": "evals/rehearsal/month-2026-12-26T12-48-26-889Z.json",
+    "suite": "month (scripts/rehearse-month.ts)",
+    "at": "2026-12-26T12:48:26.889Z",
+    "commit": "64b6de9",
+    "trials": 2,
+    "crashed": 0,
+    "checks": 22,
+    "passed_in_all_trials": 22,
+    "pass_hat_k": 1,
+    "failed_checks": []
+  }
+]
