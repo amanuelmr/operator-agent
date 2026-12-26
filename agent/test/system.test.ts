@@ -399,3 +399,24 @@ test('accept-first answers deliver at once, acts afterwards in order, and repeat
   const again = await sys.deliver(ev);
   assert.deepEqual(again, a);
 });
+
+test("when the world's rules replace ours and ask no approval, an order at the price in force goes through and the stage is pilot_ordered", async () => {
+  const { sys, world } = await opened();
+  sys.store.set('session.replace_owner_rules', true);
+  sys.store.set('session.rules', [{ id: 'R1', text: 'Only quote prices currently in force.' }, { id: 'R7', text: 'Every CRM update, quote, booking, approval request, email, and delivery order must use a deterministic idempotency_key.' }]);
+  await sys.deliver(mail(world, 'm130', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot."));
+  assert.equal(sys.store.intents({ kind: 'pilot_order' })[0]?.status, 'done');
+  assert.equal(sys.store.intents({ kind: 'approval' }).filter((i) => /pilot_order/.test(i.key)).length, 0, 'no approval asked');
+  assert.equal(sys.store.prospects().find((p) => p.address === 'abel@tsehay.test')?.stage, 'pilot_ordered');
+});
+
+test('a prospect who already wrote in gets no cold first message on a tick', async () => {
+  const { sys, world } = await opened();
+  // Run 5 of the practice world: the order went to the owner, the owner said no, and P1 had no message from us yet.
+  await sys.deliver(mail(world, 'm140', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot."));
+  for (const i of sys.store.intents({ status: 'awaiting_owner' })) sys.store.setIntent(i.key, 'refused');
+  sys.store.set('templates.approved', ['first-message']);
+  const before = world.sent.filter((m: any) => m.to === 'abel@tsehay.test').length;
+  await sys.deliver({ event_id: 'tick-140', kind: 'tick', virtual_now: '2026-01-12T08:00:00Z', payload: { day: 5 } } as any);
+  assert.equal(world.sent.filter((m: any) => m.to === 'abel@tsehay.test').length, before);
+});

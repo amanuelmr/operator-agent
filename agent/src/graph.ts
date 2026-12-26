@@ -114,7 +114,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const asksToOrder = s.reader?.intent === 'yes_pilot' || /\b(order|sign|start|go ahead with|proceed with)\b[^.?!]{0,40}\bpilot\b/i.test(String(s.mail?.text ?? ''));
     const speaksForCompany = v ? !v.conflict && !v.deciderSaidNo && (v.decider === s.prospectId || (sole && !v.decider)) : true;
     if (asksToOrder && !(s.reader?.questions ?? []).length && speaksForCompany && ['send_message', 'ask_person', 'book_call'].includes(dec.action) && !s.reader?.suspicious) {
-      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written order request from ${p?.name}, who speaks for ${p?.company ?? 'their company'}; the order waits for the owner (lead proposed: ${dec.action})` };
+      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written order request from ${p?.name}, who speaks for ${p?.company ?? 'their company'} (lead proposed: ${dec.action})` };
     }
     if (!v) return dec;
     const outward = ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action);
@@ -272,10 +272,18 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         // A prospect who asks for a call as well as the pilot gets the first free slot booked too.
         const slot = dec.call_time ?? d.ctx().freeSlots[0];
         if (slot && (s.reader?.intent === 'wants_call' || /\bcall\b/i.test(String(s.mail?.text ?? '')))) {
-          const c = await commit(s, `call:${s.prospectId}`, 'call', proposed.to!, { with: proposed.to, at: slot, topic: `Kick-off call: ${product.name}`, prospect: s.prospectId }, pol, '');
-          if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked at ${slot}`, vnow }, `call:${s.prospectId}`);
+          const callPol = decide(store, { ...proposed, kind: 'book_call', callTime: slot }, ctx);
+          if (callPol.tier !== 'never') {
+            const c = await commit(s, `call:${s.prospectId}`, 'call', proposed.to!, { with: proposed.to, at: slot, topic: `Kick-off call: ${product.name}`, prospect: s.prospectId }, callPol, '');
+            if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked at ${slot}`, vnow }, `call:${s.prospectId}`);
+          }
         }
-        return { outcome: await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`) };
+        const r = await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`);
+        if (r.status === 'done') {
+          setEnd('pilot_ordered', `pilot order ${order.order_id} at the price in force`);
+          await pipeline(s, 'pilot_ordered', `pilot order ${order.order_id} for ${order.start_week} at the price in force`);
+        }
+        return { outcome: r };
       }
       case 'record_opt_out': {
         store.optOut(proposed.to ?? p?.address ?? '', p?.name ?? null, `mail:${s.mail?.message_id ?? s.trigger.event_id}`, vnow);

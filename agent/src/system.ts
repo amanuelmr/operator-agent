@@ -482,7 +482,8 @@ export class OperatorSystem {
       const out = this.store.recall('prospect', p.id, 'message_out');
       const pendingMsg = this.store.intents({ target: p.address ?? '' }).some((i) => ['pending', 'sending', 'awaiting_owner'].includes(i.status));
       if (pendingMsg) return false;
-      if (!out.length) return approved;
+      // A first message is for cold prospects; someone who already wrote in was answered at their own event.
+      if (!out.length) return approved && !this.store.recall('prospect', p.id, 'message_in').length;
       if (p.next_at) return Date.parse(p.next_at) <= vnowMs;
       const last = Date.parse(out[out.length - 1].value?.vnow ?? out[out.length - 1].at);
       const lastIn = this.store.recall('prospect', p.id, 'message_in').at(-1);
@@ -539,7 +540,12 @@ export class OperatorSystem {
       if (approved) {
         this.store.setIntent(forIntent, 'pending');
         const r = await this.outbox.execute(forIntent);
-        if (intent.kind === 'pilot_order' && r.status === 'done') this.store.upsertProspect({ id: pid, end_state: 'pilot_ordered', end_reason: 'owner approved the pilot order', stage: 'pilot_ordered' });
+        if (intent.kind === 'pilot_order' && r.status === 'done') {
+          this.store.upsertProspect({ id: pid, end_state: 'pilot_ordered', end_reason: 'owner approved the pilot order', stage: 'pilot_ordered' });
+          const pk = `pipeline:${pid}:pilot_ordered`;
+          if (!this.store.intent(pk)) this.store.putIntent({ key: pk, kind: 'pipeline', target: pid, args: { prospect: pid, stage: 'pilot_ordered', note: 'owner approved the pilot order; order placed' }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: t.vnow });
+          await this.outbox.execute(pk);
+        }
         return `${forIntent}: approved -> ${r.status}`;
       }
       this.store.setIntent(forIntent, 'refused', { owner: 'rejected', note: pl.note ?? null });

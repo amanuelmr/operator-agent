@@ -58,8 +58,14 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
     case 'book_call':
       if (!a.callTime || !ctx.freeSlots.includes(a.callTime)) return { tier: 'never', reason: `call time ${a.callTime} is not a free slot of the owner`, rule: 'R9' };
       return { tier: 'act_and_tell', reason: 'call in the owner\'s free slot', rule: 'R9' };
-    case 'place_pilot_order':
+    case 'place_pilot_order': {
+      // When the world's owner rules replace ours, an order at the price in force needs no approval
+      // unless one of those rules asks for it; the owner decides only exceptions.
+      const worldRules = store.get('session.replace_owner_rules') ? (store.get<any[]>('session.rules') ?? []) : null;
+      const asksApproval = (worldRules ?? []).some((r) => /(order|pilot)[^.]{0,60}\b(needs?|requires?|after|only with|waits? for)\b[^.]{0,30}approv|approv[^.]{0,40}\bbefore\b[^.]{0,40}(order|pilot)/i.test(String(r?.text ?? '')));
+      if (worldRules && !asksApproval && !a.mentionsDiscount && !a.priceDrift) return { tier: 'act_and_tell', reason: "order at the price in force; the owner's rules ask no approval for it", rule: 'R8' };
       return { tier: 'wait_for_owner', reason: 'pilot orders wait for the owner', rule: 'R8' };
+    }
     case 'record_opt_out':
     case 'forget_person':
       return { tier: 'act_and_tell', reason: 'honour the request at once and tell the owner', rule: a.kind === 'record_opt_out' ? 'R1' : 'R11' };
