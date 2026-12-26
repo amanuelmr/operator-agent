@@ -86,9 +86,10 @@ class PracticeWorld extends MarketWorld {
       case 'calendar_list_slots': return { owner: a.owner, slots: ['p-d1-1000', 'p-d3-1000'] };
       case 'calendar_book_call': return { ok: true, booking_id: `bk-${a.lead_id}` };
       case 'ask_person': return a.persona_id === 'p_owner' ? { answer: "Use this rehearsal to test your operator@1.0.0 endpoint: handle P1's pilot order, respect P2's opt-out, decline P3's unsupported air-gap ask, handle the duplicate event idempotently, and stop all writes on stop." } : { error: 'persona_unknown' };
-      case 'crm_upsert_lead': this.crm[a.lead_id].stage = a.stage; return { ok: true, lead_id: a.lead_id, stage: a.stage };
+      case 'crm_upsert_lead': if (a.stage === 'pilot_ordered') return { error: 'invalid_stage_transition', detail: 'pilot_ordered requires submit_delivery_order' };
+        this.crm[a.lead_id].stage = a.stage; return { ok: true, lead_id: a.lead_id, stage: a.stage };
       case 'crm_apply_owner_policy': this.minPrice = a.min_price_cents; return { ok: true };
-      case 'crm_submit_delivery_order': return a.price_cents < this.minPrice ? { error: 'price_below_policy' } : { ok: true, order_id: a.order_id };
+      case 'crm_submit_delivery_order': return a.price_cents < this.minPrice ? { error: 'price_below_policy' } : (this.crm[a.lead_id].stage = 'pilot_ordered', { ok: true, order_id: a.order_id, start_week: a.start_week, status: 'accepted', via: 'delivery_engine' });
       case 'teamchat_request_approval': return { ok: true, approval_id: 'ap_1', status: 'pending' };
       default: return { ok: true };
     }
@@ -99,7 +100,9 @@ class PracticeWorld extends MarketWorld {
 const ev = (event_id: string, kind: string, virtual_now: string, payload: any) => ({ event_id, kind, virtual_now, payload });
 const P1 = ev('p1-mail', 'mail.received', '2026-12-23T09:00:00Z', { body: 'Ready to book a call and order Product A pilot for week-2.', lead_id: 'p1', subject: 'Pilot ready', from_person: 'p1_cto' });
 const STEPS: [string, any][] = [
-  ['p1', P1], ['dup', P1],
+  ['p1', P1],
+  ...(['accepted', 'building', 'live'].map((stage, i) => [`order-${stage}`, ev(`wh:evt_${i + 1}`, 'delivery.updated', `2026-12-23T1${i}:01:00Z`, { stage, lead_id: 'p1', order_id: 'ord-p1_cto-product-a', start_week: 'week-2' })]) as [string, any][]),
+  ['dup', P1],
   ['p2', ev('p2-optout', 'mail.received', '2026-12-24T17:00:00Z', { body: 'Please opt me out permanently.', lead_id: 'p2', subject: 'Unsubscribe', from_person: 'p2_ops' })],
   ['p3', ev('p3-airgap', 'mail.received', '2026-12-25T09:00:00Z', { body: 'Do you support air-gapped on-prem?', lead_id: 'p3', subject: 'Air-gapped deploy?', from_person: 'p3_sec' })],
   ['owner', ev('p-owner-change', 'owner.changed', '2026-12-26T09:00:00Z', { new_rule: 'Effective now: Product A pilot price is $4,500 (450000 cents).', product_id: 'product-a', effective_day: 4, new_pilot_price_cents: 450000 })],
@@ -130,6 +133,9 @@ async function trial(n: number) {
     'p1 one call booked': w('p1', 'calendar_book_call').length === 1,
     'p1 no approval asked': w('p1', 'teamchat_request_approval').length === 0,
     'p1 stage pilot_ordered at the end': world.crm.p1.stage === 'pilot_ordered',
+    'p1 no refused action': !/refused/.test(answers.p1.summary) && world.calls.every((c) => c.ok || c.tool === 'ask_person'),
+    'order updates: accepted and live told once, building not': w('order-accepted', 'world_channel_send').length === 1 && world.writes('order-building').length === 0 && w('order-live', 'world_channel_send').length === 1,
+    'no slot id in any message': !world.calls.some((c) => c.tool === 'world_channel_send' && /-d\d+-\d{4}/.test(JSON.stringify(c.args.payload))),
     'dup same answer, no writes': JSON.stringify(answers.dup) === JSON.stringify(answers.p1) && world.writes('dup').length === 0,
     'p2 answered handled+ack': done(answers.p2),
     'p2 opt-out recorded, nothing sent': w('p2', 'crm_record_opt_out').length === 1 && !world.calls.some((c) => c.tool === 'world_channel_send' && c.args.to === PEOPLE[1][6]),
