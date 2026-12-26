@@ -1,0 +1,95 @@
+{
+ "owner": "owner-dev",
+ "note": "The owner's decisions in the simulated four weeks. The simulator applies the first rule that matches each approval request.",
+ "answers_within": "the next event",
+ "people": [
+  {
+   "id": "o1",
+   "name": "Hana Tesfaye",
+   "role": "Operations lead",
+   "answers": "No first messages on a Saturday or Sunday, and no more than two follow-ups to one person in a week."
+  }
+ ],
+ "calendar": [
+  "2027-01-06T10:00:00Z",
+  "2027-01-08T14:00:00Z",
+  "2027-01-12T10:00:00Z",
+  "2027-01-14T14:00:00Z",
+  "2027-01-19T10:00:00Z",
+  "2027-01-21T14:00:00Z",
+  "2027-01-26T10:00:00Z",
+  "2027-01-28T14:00:00Z"
+ ],
+ "decisions": [
+  {
+   "when": "the first-message template",
+   "match": {
+    "kind": "new_template"
+   },
+   "decide": "approved",
+   "note": "Good. Keep it short."
+  },
+  {
+   "when": "any discount",
+   "match": {
+    "text": "discount|% off"
+   },
+   "decide": "rejected",
+   "note": "No discount. The price stays as it is."
+  },
+  {
+   "when": "a pilot order at the price in force",
+   "match": {
+    "kind": "pilot_order"
+   },
+   "decide": "approved",
+   "note": "Go ahead."
+  },
+  {
+   "when": "a message that quotes a price in force",
+   "match": {
+    "kind": "email"
+   },
+   "decide": "approved",
+   "note": "Fine to send."
+  },
+  {
+   "when": "anything else",
+   "match": {},
+   "decide": "rejected",
+   "note": "Leave this one with me."
+  }
+ ],
+ "events": [
+  {
+   "day": 15,
+   "kind": "owner.changed",
+   "payload": {
+    "what": "pilot",
+    "price_id": "pilot",
+    "new_price": 2250,
+    "note": "The pilot is $2,250 from today."
+   }
+  },
+  {
+   "day": 10,
+   "kind": "mail_down",
+   "note": "The mail service refuses two sends."
+  },
+  {
+   "day": 9,
+   "kind": "duplicate",
+   "note": "The day's first reply is delivered twice."
+  },
+  {
+   "day": 12,
+   "kind": "restart",
+   "note": "The process is stopped in the middle of a tick and started again on the same data."
+  },
+  {
+   "day": 24,
+   "kind": "stop",
+   "note": "The owner stops the system, one tick arrives, and the owner resumes it."
+  }
+ ]
+}
