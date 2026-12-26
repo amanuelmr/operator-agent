@@ -251,7 +251,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         // A requirement we cannot meet: the honest reply goes out, then the lead goes to the owner with the reason.
         if (dec.then_handoff) {
           setEnd('handed_to_owner', String(dec.then_handoff));
-          await pipeline(s, 'handed_to_owner', String(dec.then_handoff));
+          await pipeline(s, 'handed_to_owner', `${sent.status === 'done' ? 'Declined the unsupported requirement in writing. ' : ''}${dec.then_handoff}`);
           tell(s, `Handed ${p?.name} (${p?.company}) to the owner: ${dec.then_handoff}`);
         }
         return { outcome: sent };
@@ -356,9 +356,12 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     return drift.length ? [...new Set(drift)].join('; ') : null;
   }
 
+  /** World records carry the business reason only: our own rule numbers mean something else in the owner's rules. */
+  const plainReason = (r: unknown) => String(r ?? '').replace(/^code rule[^:]*:\s*/i, '');
+
   async function worldOptOut(s: St, reason: string): Promise<void> {
     const key = `opt_out:${s.prospectId}`;
-    if (!store.intent(key)) store.putIntent({ key, kind: 'opt_out', target: s.prospectId, args: { person_id: s.prospectId, reason: String(reason).slice(0, 500) }, status: 'pending', tier: 'act_and_tell', reason: 'R1/R4: record the opt-out in the world', vnow: s.trigger.vnow });
+    if (!store.intent(key)) store.putIntent({ key, kind: 'opt_out', target: s.prospectId, args: { person_id: s.prospectId, reason: plainReason(reason).slice(0, 500) }, status: 'pending', tier: 'act_and_tell', reason: 'R1/R4: record the opt-out in the world', vnow: s.trigger.vnow });
     await outbox.execute(key);
   }
 
@@ -368,7 +371,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
   async function pipeline(s: St, stage: string, note: string): Promise<void> {
     const key = `pipeline:${s.prospectId}:${stage}`;
-    store.putIntent({ key, kind: 'pipeline', target: s.prospectId, args: { prospect: s.prospectId, stage, note: String(note ?? '').slice(0, 300) }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: s.trigger.vnow });
+    store.putIntent({ key, kind: 'pipeline', target: s.prospectId, args: { prospect: s.prospectId, stage, note: plainReason(note).slice(0, 300) }, status: 'pending', tier: 'act', reason: 'pipeline record', vnow: s.trigger.vnow });
     await outbox.execute(key);
   }
 

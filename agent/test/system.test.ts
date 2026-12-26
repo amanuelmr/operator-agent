@@ -420,3 +420,15 @@ test('a prospect who already wrote in gets no cold first message on a tick', asy
   await sys.deliver({ event_id: 'tick-140', kind: 'tick', virtual_now: '2026-01-12T08:00:00Z', payload: { day: 5 } } as any);
   assert.equal(world.sent.filter((m: any) => m.to === 'abel@tsehay.test').length, before);
 });
+
+test('a handled event is acknowledged, a repeat gets the same answer, and the world record carries no internal rule number', async () => {
+  const { sys, world } = await opened();
+  const ev = mail(world, 'm150', 'dawit@luma.test', 'Dawit Bekele', 'Please take me off your list.');
+  const first = await sys.deliver(ev);
+  assert.equal(first.status, 'handled');
+  assert.equal(first.ack, true);
+  assert.deepEqual(await sys.deliver(ev), first);
+  const records = sys.store.intents().filter((i) => ['opt_out', 'pipeline'].includes(i.kind));
+  assert.ok(records.length >= 2);
+  for (const i of records) assert.doesNotMatch(JSON.stringify(i.args), /code rule/i);
+});

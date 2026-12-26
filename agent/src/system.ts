@@ -390,8 +390,8 @@ export class OperatorSystem {
       const acts = this.store.intents().filter((i) => !before.has(i.key)).map((i) => `${i.kind} ${i.target ?? ''} ${i.status}`.replace(/\s+/g, ' ').trim());
       if (acts.length) summary += `. World actions: ${acts.join('; ')}`;
       else if (status === 'handled') summary += '. World actions: none';
-      // ack stays out: the outcome goes in the summary (other answers that pass the contract check send ack as a boolean).
-      const answer = { event_id: t.event_id, status, summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
+      // ack is a boolean: true once the event's work is done. The outcome itself goes in the summary.
+      const answer = { event_id: t.event_id, status, ...(status === 'handled' ? { ack: true } : {}), summary: summary.slice(0, 2000), usage: { cost_usd: Number((this.llm.spent() - usage0).toFixed(6)) } };
       this.store.finishEvent(t.event_id, 'done', answer);
       return answer;
     } catch (err) {
