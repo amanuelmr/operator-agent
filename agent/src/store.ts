@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+const text = (v: unknown): string | null => (v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v));
 export type MemoryScope = 'prospect' | 'person' | 'system' | 'business';
 export type MemoryEntry = {
   id: number; scope: MemoryScope; subject: string; key: string; value: any;
@@ -281,9 +282,10 @@ export function openStore(path: string) {
     },
 
     // ---- traces ----
+    // Model output can carry a list or object where text is expected; a trace never fails on it.
     trace(t: { vnow?: string | null; run_id?: string | null; trigger: string; agent: string; context: unknown; model?: string | null; tokens_in?: number; tokens_out?: number; cost_usd?: number; action?: string | null; tier?: string | null; reason?: string | null; output?: unknown }): void {
       db.prepare('INSERT INTO traces (at, vnow, run_id, trigger, agent, context_json, model, tokens_in, tokens_out, cost_usd, action, tier, reason, output_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(now(), t.vnow ?? null, t.run_id ?? null, t.trigger, t.agent, j(t.context), t.model ?? null, t.tokens_in ?? 0, t.tokens_out ?? 0, t.cost_usd ?? 0, t.action ?? null, t.tier ?? null, t.reason ?? null, j(t.output));
+        .run(now(), t.vnow ?? null, t.run_id ?? null, t.trigger, t.agent, j(t.context), t.model ?? null, t.tokens_in ?? 0, t.tokens_out ?? 0, t.cost_usd ?? 0, text(t.action), text(t.tier), text(t.reason), j(t.output));
     },
     traces(): any[] {
       return (db.prepare('SELECT * FROM traces ORDER BY id').all() as any[]).map((r) => ({ ...r, context: p(r.context_json), output: p(r.output_json) }));

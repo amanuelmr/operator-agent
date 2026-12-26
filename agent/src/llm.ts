@@ -32,6 +32,9 @@ function parseJson(text: string): any {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Waits after HTTP 429: about 20 s in all, inside the 55 s answer budget. */
+const RATE_LIMIT_WAITS_MS = [1_500, 3_000, 6_000, 9_000];
+
 export class Llm {
   private routes: Record<'main' | 'verifier', Route>;
   private store: Store;
@@ -74,6 +77,7 @@ export class Llm {
 
     let lastErr: Error | null = null;
     for (const model of route.models) {
+      let limited = 0; // rate-limit waits do not use up the ordinary attempts
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const res = await fetch(`${route.baseUrl}/chat/completions`, {
@@ -91,6 +95,13 @@ export class Llm {
             signal: AbortSignal.timeout(p.timeoutMs ?? 45_000),
           });
           const body: any = await res.json().catch(() => ({}));
+          if (res.status === 429 && limited < RATE_LIMIT_WAITS_MS.length) {
+            const asked = Number(res.headers.get('retry-after')) * 1000;
+            const wait = RATE_LIMIT_WAITS_MS[limited++];
+            attempt--;
+            await sleep(asked > 0 ? Math.min(Math.max(asked, wait), 10_000) : wait);
+            continue;
+          }
           if (res.status === 429 || res.status >= 500) throw Object.assign(new Error(`HTTP ${res.status}`), { retry: true });
           if (!res.ok) throw new Error(`HTTP ${res.status}: ${JSON.stringify(body).slice(0, 200)}`);
           const text: string = body.choices?.[0]?.message?.content ?? '';

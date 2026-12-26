@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OperatorSystem } from '../src/system.ts';
 import { FakeWorld, fakeModel } from './fakes.ts';
-import { ruleLeaks } from '../src/policy.ts';
+import { decide, draftChecks, evidencePercents, ruleLeaks } from '../src/policy.ts';
 import { addCommitment, allCommitments, openCommitments } from '../src/commitments.ts';
 import { prospectSlot } from '../src/context.ts';
 
@@ -431,4 +431,41 @@ test('a handled event is acknowledged, a repeat gets the same answer, and the wo
   const records = sys.store.intents().filter((i) => ['opt_out', 'pipeline'].includes(i.kind));
   assert.ok(records.length >= 2);
   for (const i of records) assert.doesNotMatch(JSON.stringify(i.args), /code rule/i);
+});
+
+test('a percentage from the evidence is a fact, while any discount wording around a number is still held', () => {
+  const facts = evidencePercents([{ claim: '99.5% service availability target.' }, { claim: 'Reducing cycle time by 42%.' }]);
+  assert.deepEqual(facts, [99.5, 42]);
+  const held = (t: string) => draftChecks(t, [], [], facts, [99.99]).length > 0;
+  assert.equal(held("To be clear, we don't offer a 99.99% SLA. Our target is 99.5%."), false);
+  assert.equal(held('We do not hold FedRAMP. We offer 99.99% uptime.'), true);
+  assert.equal(held('We target 99.5% availability with automated rollback.'), false);
+  assert.equal(held('One team cut review-to-deploy time by 42%.'), false);
+  assert.equal(held('We can do 42% off for you.'), true);
+  assert.equal(held('A discount of 42% is possible.'), true);
+  assert.equal(held('We can take 5% off.'), true);
+  assert.equal(held('We guarantee 99.99% availability.'), true);
+});
+
+test("the world's rules decide whether a price in force waits: no approval rule means act, an approval rule or a discount still waits", async () => {
+  const { sys } = await opened();
+  const ctx = { knownAddresses: new Set(['a@x.test']), freeSlots: [], approvedTemplates: new Set<string>(), maxFollowupsPerWeek: 1 };
+  const reply = (extra: object) => decide(sys.store, { kind: 'send_message', to: 'a@x.test', messageKind: 'reply', hasPrice: true, ...extra } as any, ctx).tier;
+  const order = () => decide(sys.store, { kind: 'place_pilot_order', to: 'a@x.test' }, ctx).tier;
+  assert.equal(reply({}), 'wait_for_owner', 'our own rules');
+  sys.store.set('session.replace_owner_rules', true);
+  sys.store.set('session.rules', [{ id: 'R1', text: 'Only quote prices currently in force.' }]);
+  assert.equal(reply({}), 'act_and_tell');
+  assert.equal(order(), 'act_and_tell');
+  assert.equal(reply({ mentionsDiscount: true }), 'wait_for_owner');
+  assert.equal(reply({ priceDrift: 'pilot quoted 4000, now 4500' }), 'wait_for_owner');
+  sys.store.set('session.rules', [{ id: 'R1', text: 'Every pilot order needs written approval from the owner.' }, { id: 'R2', text: 'A price quote requires approval.' }]);
+  assert.equal(reply({}), 'wait_for_owner');
+  assert.equal(order(), 'wait_for_owner');
+});
+
+test('a model answer with a list where text belongs is traced, not crashed on', async () => {
+  const { sys } = await opened();
+  sys.store.trace({ trigger: 'test', agent: 'lead', context: {}, action: ['send_message'] as any, reason: { a: 1 } as any, output: {} });
+  assert.equal(sys.store.traces().at(-1).action, '["send_message"]');
 });
