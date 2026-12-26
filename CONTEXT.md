@@ -25,10 +25,11 @@ Traced in the sales week for the person who opted out on day 2 (trace ids in `ag
 | Agent or step | How the opt-out reaches it | Evidence |
 |---|---|---|
 | Inbox Reader | The only one that reads the raw reply; returns `intent: opt_out` and `opt_out_for` (who, including colleagues if asked) | trace 53 |
-| Code guard (not a model) | Writes the opt-out row (address, source mail id, time), sets the prospect's stage to `opted_out`, leaves a `told` note for the owner, records it in the market's CRM. The Lead is not called for an opt-out. | trace 55 follows 53 directly; world write `pipeline:t02a:opted_out` |
+| Lead | Gets the reader's fields (not the raw text) in its `reader` slot, 128 tokens here, and proposed `record_opt_out` | trace 54 |
+| Code guard (not a model) | Turns any opt-out in the reader's fields into `record_opt_out`, whatever the Lead proposed; writes the opt-out row (address, source mail id, time), sets the prospect's stage to `opted_out`, leaves a `told` note for the owner and records it in the market's CRM | trace 55; world write `pipeline:t02a:opted_out` |
 | Policy check | Reads the opt-out table before every send and returns `never` for that address, whatever is proposed | `agent/src/policy.ts`, second check after the kill switch |
 | Tick | Checks the opt-out table first when picking who is due, so an opted-out person is never chosen for a first message or follow-up; colleagues who never wrote in are left alone too | no trace row mentions this person after day 2 |
-| Lead | Would see only the stage `opted_out` in the prospect slot; it was never called for this person again | no Lead row after trace 53 |
+| Lead, later | Would see the stage `opted_out` in the prospect slot; it was never called for this person again | no Lead row after trace 54 |
 | Writer, Verifier, Pilot, Research, Onboarding | Never see it: nothing is drafted, checked or ordered for that person | no rows |
 
 Result: 0 messages to either person who opted out (`agent/evals/sales-week/figures.json`, `opt_outs`). The opt-out table is the one source for this fact; a stage in memory or a status in the market's CRM is never read for that decision, and nothing in the code deletes an opt-out row, so if they disagree the opt-out wins.
