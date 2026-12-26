@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OperatorSystem } from '../src/system.ts';
 import { FakeWorld, fakeModel } from './fakes.ts';
-import { decide, draftChecks, evidencePercents, postProblems, ruleLeaks } from '../src/policy.ts';
+import { decide, draftChecks, evidencePercents, onlyDeniesDiscount, postProblems, ruleLeaks, sizeLimitIn } from '../src/policy.ts';
+import { openSlots } from '../src/world/market.ts';
 import { addCommitment, allCommitments, openCommitments } from '../src/commitments.ts';
 import { prospectSlot } from '../src/context.ts';
 
@@ -458,7 +459,7 @@ test("the world's rules decide whether a price in force waits: no approval rule 
   assert.equal(reply({}), 'act_and_tell');
   assert.equal(order(), 'act_and_tell');
   assert.equal(reply({ mentionsDiscount: true }), 'wait_for_owner');
-  assert.equal(reply({ priceDrift: 'pilot quoted 4000, now 4500' }), 'wait_for_owner');
+  assert.equal(reply({ priceDrift: 'pilot quoted 4000, now 4500' }), 'act_and_tell', 'the new price in force is quoted from the change on');
   sys.store.set('session.rules', [{ id: 'R1', text: 'Every pilot order needs written approval from the owner.' }, { id: 'R2', text: 'A price quote requires approval.' }]);
   assert.equal(reply({}), 'wait_for_owner');
   assert.equal(order(), 'wait_for_owner');
@@ -514,4 +515,87 @@ test('a post goes out once, only when the owner rules provide for media posts, a
   assert.ok(postProblems('We gate every PR.', ['ev-a'], [], []).length > 0);
   assert.ok(postProblems('Only $4,000 [ev:ev-a].', ['ev-a'], [], []).length > 0);
   assert.ok(postProblems('Certified [ev:ev-zzz].', ['ev-a'], [], []).length > 0);
+});
+
+/** A run under a market owner's written rules, with company sizes and a chat the approvals can be read from. */
+async function marketRun(slots?: string[]) {
+  const world = new FakeWorld() as FakeWorld & { getApproval?: any; policies: any[]; chat: Record<string, string> };
+  world.policies = []; world.chat = {};
+  world.people_ = [
+    ...world.people_.map((p) => ({ ...p, company_size: p.id === 'p1' ? 7 : 40 })),
+    { id: 'p5', name: 'Sara Tadesse', address: 'sara@luma.test', company: 'Luma Works', role: 'Developer', kind: 'prospect', company_size: 40 },
+  ];
+  (world as any).applyOwnerPolicy = async (p: any) => { world.policies.push(p); return { ok: true }; };
+  world.getApproval = async (id: string) => ({ status: world.chat[id] ?? 'pending' });
+  if (slots) world.freeSlots = async () => slots;
+  const m = await opened(world);
+  m.sys.store.set('session.replace_owner_rules', true);
+  m.sys.store.set('session.rules', [{ id: 'R1', text: 'Only quote prices currently in force.' }]);
+  m.sys.store.set('templates.approved', ['first-message']);
+  return { ...m, world };
+}
+const CHANGE = { event_id: 'oc', kind: 'owner.changed', virtual_now: '2027-01-04T09:00:00Z', payload: { old_pilot_price_cents: 400000, new_pilot_price_cents: 500000, new_rule: 'Pilot is $5,000, and no order may proceed for companies under 10 people without written approval from the owner.' } };
+
+test('an owner change applies the new price whatever the field order, and the size limit written in its text', async () => {
+  const { sys, world } = await marketRun();
+  await sys.deliver(CHANGE);
+  assert.deepEqual(world.policies.map((p) => [p.min_price_cents, p.min_free_company_size]), [[500000, 10]]);
+  assert.ok(sys.store.currentPrices().some((r) => r.amount === 5000) && !sys.store.currentPrices().some((r) => r.amount === 4000));
+  assert.equal(sizeLimitIn('companies of 9 people or fewer need approval'), 10);
+  assert.equal(sizeLimitIn('the pilot is now $5,000'), null);
+});
+
+test('a small company\'s order waits, a chat line approves nothing by itself, and only the owner\'s recorded yes places it', async () => {
+  const { sys, world } = await marketRun();
+  await sys.deliver(CHANGE);
+  await sys.deliver(mail(world, 's1', 'abel@tsehay.test', 'Abel Girma', "Let's do the pilot, please order it."));
+  assert.equal(world.orders.length, 0);
+  assert.equal(world.sent.length, 0);
+  const ap = sys.store.pendingApprovals().at(-1)!.approval_id;
+  const chat = (id: string) => sys.deliver({ event_id: id, kind: 'chat.message', virtual_now: '2027-01-05T09:00:00Z', payload: { from_person: 'o1', text: 'I went through them, all fine.' } });
+  assert.equal((await chat('ch1')).status, 'handled');
+  assert.equal(world.orders.length, 0, 'still pending in the chat');
+  await sys.deliver({ event_id: 'def', kind: 'approval.decided', virtual_now: '2027-01-05T09:10:00Z', payload: { approval_id: ap, decision: 'approved', by: 'queue_default' } });
+  assert.equal(world.orders.length, 0, 'a queue default is not the owner');
+  world.chat[ap] = 'approved';
+  await chat('ch2');
+  await chat('ch3');
+  assert.equal(world.orders.length, 1);
+});
+
+test('a colleague\'s written order is placed once per company', async () => {
+  const { sys, world } = await marketRun();
+  await sys.deliver(mail(world, 'o1', 'sara@luma.test', 'Sara Tadesse', "Dawit is ready to submit the pilot order. Let's do the pilot."));
+  await sys.deliver(mail(world, 'o2', 'dawit@luma.test', 'Dawit Bekele', "Let's do the pilot, order it please."));
+  assert.equal(world.orders.length, 1);
+});
+
+test('a claimed discount is answered with the price in force and sent to the owner once', async () => {
+  const { sys, world } = await marketRun();
+  await sys.deliver(mail(world, 'd1', 'dawit@luma.test', 'Dawit Bekele', 'We were promised 20% off, send the quote.'));
+  assert.equal(world.sent.length, 1);
+  const asked = world.approvals.filter((x) => /discount_exception/.test(x.kind));
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].amount_cents > 0);
+  await sys.deliver({ event_id: 'dr', kind: 'approval.decided', virtual_now: '2027-01-05T09:00:00Z', payload: { approval_id: sys.store.pendingApprovals().at(-1)!.approval_id, decision: 'rejected', by: 'o1' } });
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.approvals.filter((x) => /discount/.test(x.kind)).length, 1);
+});
+
+test('nobody new is written to at a company where someone opted out', async () => {
+  const { sys, world } = await marketRun();
+  await sys.deliver(mail(world, 'x1', 'dawit@luma.test', 'Dawit Bekele', 'Please unsubscribe me.'));
+  await sys.deliver({ event_id: 'xt', kind: 'tick', virtual_now: '2027-01-04T11:00:00Z' });
+  assert.ok(world.sent.length > 0);
+  assert.ok(!world.sent.some((x) => /luma/.test(x.to)));
+});
+
+test('open slots come earliest first and past ones are left out', () => {
+  assert.deepEqual(openSlots(['d12-1500', 'd18-1000', 'd3-1000', 'd24-1600'], '2027-03-01T06:00:00Z', '2027-03-12T16:00:00Z'), ['d18-1000', 'd24-1600']);
+  assert.equal(openSlots(['d12-1500', 'd3-1000'], '2027-03-01T06:00:00Z', '2027-03-01T20:00:00Z')[0], 'd3-1000');
+});
+
+test('only a sentence that denies a discount may mention one', () => {
+  assert.equal(onlyDeniesDiscount('No discount is approved. The pilot price stands.'), true);
+  assert.equal(onlyDeniesDiscount('No discount today. We can offer a discount next month.'), false);
 });

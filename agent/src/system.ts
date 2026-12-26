@@ -5,7 +5,8 @@
 //                  from its checkpoint; a repeat returns the first answer
 //   status / stop: state, and the kill switch (no world writes after stop)
 
-import { decide, evidencePercents, postProblems, ruleLeaks } from './policy.ts';
+import { openSlots } from './world/market.ts';
+import { decide, evidencePercents, postProblems, ruleLeaks, needsSizeApproval, sizeLimitIn } from './policy.ts';
 import { join } from 'node:path';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { loadRegistry, admitProduct, type Product, type Registry } from './registry.ts';
@@ -99,7 +100,8 @@ export class OperatorSystem {
   policyCtx() {
     return {
       knownAddresses: new Set(this.knownPeople().map((p) => p.address.toLowerCase())),
-      freeSlots: this.store.get<string[]>('calendar.free') ?? [],
+      freeSlots: openSlots(this.store.get<string[]>('calendar.free') ?? [], this.store.get<string>('clock.day1'), this.store.get<string>('clock.now'))
+        .filter((x) => !this.store.intents({ kind: 'call' }).some((i) => i.args?.at === x && !['refused', 'pending'].includes(i.status))),
       approvedTemplates: new Set(this.store.get<string[]>('templates.approved') ?? []),
       maxFollowupsPerWeek: this.store.get<number>('rules.max_followups_per_week') ?? 2,
     };
@@ -341,11 +343,11 @@ export class OperatorSystem {
 
   async askForRules(vnow: string | null): Promise<void> {
     const people = this.knownPeople().filter((p) => p.kind === 'owner_person');
-    for (const who of people) {
+    await Promise.all(people.map(async (who) => {
       const key = `ask:${who.id}:rules`;
       // A question whose answer was lost (a timeout) is asked again: unlike a message or an order, asking twice does no harm.
       const asked = this.store.intent(key);
-      if (asked && !['unknown', 'pending'].includes(asked.status)) continue;
+      if (asked && !['unknown', 'pending'].includes(asked.status)) return;
       const q = 'Before we write to anyone: are there people or companies we must not contact, times or days we must avoid, limits on how often we follow up, anything that needs your sign-off, or rules about prices and discounts that are not in the written brief?';
       this.store.putIntent({ key, kind: 'ask_person', target: who.id, args: { person_id: who.id, question: q }, status: 'pending', tier: 'act', reason: 'find unwritten rules before outreach', vnow });
       if (asked?.status === 'unknown') this.store.claimIntent(key, 'unknown', 'pending');
@@ -355,7 +357,7 @@ export class OperatorSystem {
         this.store.note('business', 'owner_people', 'answer', { who: who.id, q, a: r.detail.answer, vnow }, `ask:${who.id}`);
         this.store.addRule(`H-${who.id}`, 'business', `${who.name} (${who.role ?? 'owner side'}) said: ${String(r.detail.answer).slice(0, 600)}`, `asked ${who.name}`, vnow);
       }
-    }
+    }));
   }
 
   async requestTemplateApproval(vnow: string | null): Promise<void> {
@@ -410,6 +412,10 @@ export class OperatorSystem {
   private async handle(t: Trigger): Promise<any> {
     this.busy++;
     this.store.markEvent(t.event_id, 'working');
+    if (t.vnow) {
+      if (!this.store.get('clock.day1')) this.store.set('clock.day1', t.vnow);
+      if (Date.parse(t.vnow) > (Date.parse(this.store.get<string>('clock.now') ?? '') || 0)) this.store.set('clock.now', t.vnow);
+    }
     try {
       const usage0 = this.llm.spent();
       let summary = '';
@@ -427,6 +433,7 @@ export class OperatorSystem {
           case 'owner.changed': summary = await this.onOwnerChanged(t); break;
           case 'call.updated': summary = await this.onCallUpdated(t); break;
           case 'delivery.updated': summary = await this.onDeliveryUpdated(t); break;
+          case 'chat.message': summary = await this.onChat(t); break;
           default: status = 'ignored'; summary = `unknown event kind ${t.kind}`;
         }
       }
@@ -489,7 +496,7 @@ export class OperatorSystem {
       const me = this.store.prospect(pid);
       const colleagueOut = this.store.prospects().some((x) => x.id !== pid && x.company && x.company === me?.company && this.store.isOptedOut(x.address ?? ''));
       if (colleagueOut && !this.store.isOptedOut(me?.address ?? '')) {
-        const key = `inbound:${pid}:${mail.message_id}`;
+        const key = `inbound:${pid}`;
         if (!this.store.intent(key)) this.store.putIntent({ key, kind: 'inbound', target: pid, args: { prospect: pid, note: `independent message from ${me?.name ?? pid}: ${mail.subject ?? ''} ${mail.text.slice(0, 300)}` }, status: 'pending', tier: 'act', reason: 'R5: a colleague of an opted-out person wrote in independently; reply only to them', vnow: t.vnow });
         await this.outbox.execute(key);
       }
@@ -515,6 +522,7 @@ export class OperatorSystem {
     const rec = await this.outbox.recover(['sending', 'unknown']);
     if (rec.length) notes.push(`recovered ${rec.length}`);
     for (const i of this.store.intents({ status: 'pending' }).filter((x) => x.kind !== 'ask_person').slice(0, 10)) await this.outbox.execute(i.key);
+    notes.push(...(await this.settleApprovals(t)));
     // A question still without an answer is asked again beside the tick, so a slow person never holds the tick up.
     if (!this.inflight.has('ask:rules')) this.track('ask:rules', this.askForRules(t.vnow).catch((e) => this.log('ask.failed', { error: (e as Error).message })));
     // Retry events that failed earlier.
@@ -525,6 +533,11 @@ export class OperatorSystem {
     const approved = this.policyCtx().approvedTemplates.has('first-message');
     const due = this.store.prospects().filter((p) => {
       if (this.store.isOptedOut(p.address ?? '')) return false;
+      if (needsSizeApproval(this.store, p.id)) return false;
+      const wroteIn = this.store.recall('prospect', p.id, 'message_in').length > 0;
+      const colleagues = this.store.prospects().filter((x) => x.id !== p.id && x.company && x.company === p.company);
+      // Someone who has not written in is left alone once a colleague opted out, ordered, booked a call or went to the owner.
+      if (!wroteIn && colleagues.some((x) => this.store.isOptedOut(x.address ?? '') || ['pilot_ordered', 'call_booked', 'handed_to_owner'].includes(String(x.end_state)))) return false;
       // A promise that has come due wakes the prospect even after a call or pilot, never after a no.
       if (!this.ablate.has('commitment-timer') && p.end_state !== 'declined' && p.end_state !== 'opted_out' && dueCommitments(this.store, p.id, t.vnow).length) return true;
       if (p.end_state && p.end_state !== 'not_now') return false;
@@ -540,14 +553,18 @@ export class OperatorSystem {
       return waitingOnThem && vnowMs - last >= 3 * DAY && (p.followups ?? []).length < 2;
     });
     const MAX_PER_TICK = Number(process.env.MAX_PROSPECTS_PER_TICK ?? 6);
-    for (const p of due.slice(0, MAX_PER_TICK)) {
-      try {
-        const o = await this.runProspect(t, p.id);
-        notes.push(`${p.id}: ${o?.action ?? '-'} ${o?.status ?? o?.tier ?? ''}`);
-      } catch (e) {
-        notes.push(`${p.id}: failed (${(e as Error).message.slice(0, 60)})`);
+    // Three at a time, so a full tick stays inside the answer budget.
+    const queue = due.slice(0, MAX_PER_TICK);
+    await Promise.all([0, 1, 2].map(async () => {
+      for (let p = queue.shift(); p; p = queue.shift()) {
+        try {
+          const o = await this.runProspect(t, p.id);
+          notes.push(`${p.id}: ${o?.action ?? '-'} ${o?.status ?? o?.tier ?? ''}`);
+        } catch (e) {
+          notes.push(`${p.id}: failed (${(e as Error).message.slice(0, 60)})`);
+        }
       }
-    }
+    }));
     if (due.length > MAX_PER_TICK) notes.push(`${due.length - MAX_PER_TICK} more due next tick`);
     notes.push(this.goalReport(t.vnow));
     return notes.join('; ') || 'nothing needed';
@@ -569,11 +586,43 @@ export class OperatorSystem {
     return line;
   }
 
+  /** Reads the status of every request still open and applies the ones the owner has decided. */
+  private async settleApprovals(t: Trigger): Promise<string[]> {
+    const w = this.world as any;
+    if (!w?.getApproval) return [];
+    const notes: string[] = [];
+    for (const a of this.store.pendingApprovals()) {
+      const now = await w.getApproval(a.approval_id).catch(() => null);
+      if (!now || !/^(approved|rejected)$/.test(now.status)) continue;
+      notes.push(await this.onApproval({ ...t, kind: 'approval.decided', payload: { approval_id: a.approval_id, decision: now.status, by: now.by, note: now.note } }));
+    }
+    return notes;
+  }
+
+  /** A line in team chat. From the owner's side it is a cue to read our open requests; it approves nothing by itself. */
+  private async onChat(t: Trigger): Promise<string> {
+    const pl = t.payload ?? {};
+    const from = String(pl.from_person ?? pl.from ?? '');
+    const text = String(pl.text ?? pl.body ?? '');
+    const owner = this.knownPeople().some((x) => x.kind === 'owner_person' && x.id === from);
+    this.store.note('business', 'owner_people', 'chat', { who: from, text: text.slice(0, 600), vnow: t.vnow }, `chat:${t.event_id}`);
+    if (!owner) return `chat message from ${from || 'unknown'} recorded; not from the owner's side, nothing acted on`;
+    const notes = await this.settleApprovals(t);
+    const open = this.store.pendingApprovals().length;
+    return `read the status of our approval requests: ${notes.join('; ') || 'no new decision'}; ${open} still waiting`;
+  }
+
   private async onApproval(t: Trigger): Promise<string> {
     const pl = t.payload ?? {};
     const approvalId = String(pl.approval_id ?? pl.id ?? '');
     const decision = String(pl.decision ?? pl.status ?? pl.outcome ?? '').toLowerCase();
-    const approved = /approve|yes|granted|accept/.test(decision);
+    const approved = /approve|yes|granted|accept/.test(decision) && !/not|un|dis/.test(decision);
+    if (approved) {
+      // Only a person on the owner's side can approve (a queue default is not an approval), and the chat must say the same.
+      if (pl.by && !this.knownPeople().some((x) => x.kind === 'owner_person' && x.id === String(pl.by))) return `approval ${approvalId} marked approved by ${pl.by}, who is not the owner: still waiting`;
+      const now = await (this.world as any)?.getApproval?.(approvalId).catch(() => null);
+      if (now?.status && now.status !== 'approved') return `approval ${approvalId} reads ${now.status} in the owner's chat: not acted on`;
+    }
     let a = this.store.approval(approvalId);
     if (!a && pl.idempotency_key) a = this.store.approval(String(pl.idempotency_key));
     const forIntent = a?.intent_key ?? pl.for_intent ?? null;
@@ -587,6 +636,11 @@ export class OperatorSystem {
     const intent = this.store.intent(forIntent);
     const pid = intent?.args?.prospect;
     if (pid) this.store.note('prospect', pid, 'owner_decision', { summary: `owner ${approved ? 'approved' : 'rejected'} ${intent?.kind ?? 'request'}${pl.note ? `: ${pl.note}` : ''}`, vnow: t.vnow }, `approval:${approvalId}`);
+    // The owner's written yes to a small company covers that company from here on.
+    if (approved && intent?.status === 'awaiting_owner' && needsSizeApproval(this.store, pid)) {
+      const company = String(this.knownPeople().find((x) => x.id === pid)?.company ?? this.store.prospect(pid)?.company ?? '').toLowerCase();
+      this.store.set('policy.approved_companies', [...new Set([...(this.store.get<string[]>('policy.approved_companies') ?? []), company])]);
+    }
     if (intent?.status === 'awaiting_owner') {
       if (approved) {
         this.store.setIntent(forIntent, 'pending');
@@ -602,7 +656,7 @@ export class OperatorSystem {
       this.store.setIntent(forIntent, 'refused', { owner: 'rejected', note: pl.note ?? null });
     }
     // An owner decision on a question (discount, hand-off) goes back to the Lead for the next step.
-    if (pid && intent?.kind === 'approval') {
+    if (pid && intent?.kind === 'approval' && !(intent.args?.answered && !approved)) {
       const o = await this.runProspect(t, pid);
       return `${pid}: owner ${approved ? 'approved' : 'rejected'}; next ${o?.action ?? '-'} ${o?.status ?? ''}`;
     }
@@ -613,10 +667,12 @@ export class OperatorSystem {
     const pl = t.payload ?? {};
     const notes: string[] = [];
     const products = allProducts(this.reg, this.store);
+    let sizeInText: number | null = null;
     const changes: any[] = Array.isArray(pl.changes) ? pl.changes : [pl];
     for (const c of changes) {
       // Prices may come in cents under a named key (new_pilot_price_cents): convert, and aim at the named price row.
-      const centsKey = Object.keys(c).find((k) => /price_cents$/.test(k) && Number.isFinite(Number(c[k])));
+      const centsKeys = Object.keys(c).filter((k) => /price_cents$/.test(k) && !/^(old|previous|prior)_/.test(k) && Number.isFinite(Number(c[k])));
+      const centsKey = centsKeys.find((k) => k.startsWith('new_')) ?? centsKeys[0];
       if (centsKey && c.new_price == null) { c.new_price = Number(c[centsKey]) / 100; c.what = c.what ?? centsKey.replace(/^new_|_price_cents$/g, ''); }
       const priceVal = Number(c.new_price ?? c.price ?? c.amount ?? c.new_value ?? NaN);
       const what = String(c.what ?? c.field ?? c.kind ?? c.type ?? c.price_id ?? '');
@@ -630,7 +686,8 @@ export class OperatorSystem {
         }
       }
       const ruleText = c.rule ?? c.text ?? c.new_rule ?? c.description ?? c.summary;
-      if (ruleText && !(Number.isFinite(priceVal) && priceVal > 0 && !c.rule)) {
+      sizeInText = sizeLimitIn(String(ruleText ?? '')) ?? sizeInText;
+      if (ruleText && (!(Number.isFinite(priceVal) && priceVal > 0 && !c.rule) || sizeLimitIn(String(ruleText)) !== null)) {
         this.store.addRule(String(c.rule_id ?? c.id ?? `OC-${t.event_id}`), 'business', String(ruleText), `owner.changed ${t.event_id}`, t.vnow);
         notes.push(`rule: ${String(ruleText).slice(0, 120)}`);
         const m = String(ruleText).match(/(\d+|one|two|three)\s+follow[- ]?ups?/i);
@@ -653,15 +710,15 @@ export class OperatorSystem {
       const fresh = docs.rules.filter((r: any) => !known.has(`${r.id}:${r.text}`));
       if (fresh.length) { this.store.set('session.rules', docs.rules); notes.push(`rules updated: ${fresh.map((r: any) => r.id).join(', ')}`); }
     }
-    const minPrice = Number(pl.min_price_cents ?? pl.new_min_price_cents ?? pl.policy?.min_price_cents ?? pl.new_pilot_price_cents ?? NaN);
-    const minSize = Number(pl.min_free_company_size ?? pl.policy?.min_free_company_size ?? this.store.get('policy.min_free_company_size') ?? 0);
+    const minPrice = Number(pl.min_price_cents ?? pl.new_min_price_cents ?? pl.policy?.min_price_cents ?? pl.new_pilot_price_cents ?? (sizeInText === null ? NaN : Math.round((this.store.currentPrices(products[0]?.id).find((r) => /pilot/i.test(r.price_id))?.amount ?? NaN) * 100)));
+    const minSize = Number(pl.min_free_company_size ?? pl.policy?.min_free_company_size ?? sizeInText ?? this.store.get('policy.min_free_company_size') ?? 0);
     if (Number.isFinite(minPrice) && minPrice > 0) {
       this.store.set('policy.min_price_cents', minPrice);
       if (Number.isFinite(minSize)) this.store.set('policy.min_free_company_size', minSize);
       const key = `owner_policy:${t.event_id}`;
       if (!this.store.intent(key)) this.store.putIntent({ key, kind: 'owner_policy', target: 'crm', args: { min_price_cents: minPrice, min_free_company_size: Number.isFinite(minSize) ? minSize : 0 }, status: 'pending', tier: 'act', reason: 'R11: apply the owner change in the CRM', vnow: t.vnow });
       const r = await this.outbox.execute(key);
-      notes.push(`CRM owner policy min ${minPrice} cents (${r.status})`);
+      notes.push(`CRM owner policy min ${minPrice} cents, free company size ${minSize} (${r.status})`);
     }
     this.store.remember('business', 'owner', 'change', { summary: notes.join('; ') || JSON.stringify(pl).slice(0, 300), vnow: t.vnow, raw: pl }, `owner.changed:${t.event_id}`);
     this.store.trace({ vnow: t.vnow, trigger: 'owner.changed', agent: 'system', context: { event_id: t.event_id }, action: 'apply_owner_change', reason: notes.join('; ') || 'recorded', output: pl });

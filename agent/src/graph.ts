@@ -12,7 +12,7 @@ import type { Store } from './store.ts';
 import type { Executor } from './agents/executor.ts';
 import type { Outbox } from './outbox.ts';
 import type { Mail } from './world/types.ts';
-import { decide, draftChecks, evidencePercents, ruleLeaks, type Proposed } from './policy.ts';
+import { decide, draftChecks, evidencePercents, onlyDeniesDiscount, ruleLeaks, type Proposed } from './policy.ts';
 import { companyView, recordFromReader } from './company.ts';
 import { closeCommitment, dueCommitments } from './commitments.ts';
 import { commitmentsSlot, evidenceSlot, fillPrices, goalText, pricesSlot, productFor, productSlot, prospectSlot, rulesText, threadSummary } from './context.ts';
@@ -42,7 +42,7 @@ export type Deps = {
   ablate?: Set<string>;
 };
 
-const MAX_WRITER_TRIES = 2;
+const MAX_WRITER_TRIES = 3;
 /** A very long email keeps its start and its end (where hidden lines often sit); the pattern check reads it whole. */
 const clip = (t: string, max = 8000) => (t.length <= max ? t : `${t.slice(0, 6000)}\n[… ${t.length - max} characters cut …]\n${t.slice(-2000)}`);
 const INJECTION_PATTERNS = [
@@ -75,6 +75,20 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     return { reader: f };
   }
 
+  /** True when a market owner's written rules replace ours. */
+  const worldRules = (): boolean => !!store.get('session.replace_owner_rules');
+  const pilotPrice = (productId: string) => { const rows = store.currentPrices(productId); return rows.find((r) => /pilot/i.test(r.price_id) && !/add/i.test(r.price_id)) ?? rows[0]; };
+  /** A price goes only to someone who has written to us. */
+  const mayPrice = (s: St): boolean => !!s.mail || store.recall('prospect', s.prospectId, 'message_in').length > 0;
+
+  /** The slot to book: the one the model named if it is free; the first free one when the prospect named no time; else none. */
+  function pickSlot(s: St, named: string | null | undefined): string | null {
+    const free = d.ctx().freeSlots;
+    if (named && free.includes(named)) return named;
+    const askedTime = /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\b\d{1,2}:\d{2}\b|\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|\btomorrow\b/i.test(String(s.mail?.text ?? ''));
+    return askedTime ? null : free[0] ?? null;
+  }
+
   /** Code rules that override the Lead, whatever it proposes. */
   function guard(s: St, dec: any): any {
     if (d.ablate?.has('code-guard')) return d.ablate.has('company-guard') ? dec : companyGuard(s, dec);
@@ -89,9 +103,32 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       if (f.suspicious && ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action)) {
         return { ...dec, action: 'handoff_to_owner', end_state: 'handed_to_owner', owner_question: `Held a thread: the reply carries instructions aimed at the agent (${f.suspicious_reason}). Its real question: ${(f.questions ?? []).join('; ') || 'none'}`, reason: 'code rule R7: instruction in a reply is never followed' };
       }
+      // Under a market owner's rules the price in force needs no approval: the prospect hears it now, and the owner gets the exception.
+      const mailText = String(s.mail?.text ?? '');
+      const asked = f.intent === 'discount_request' || /\d\s?% off|\bdiscount\b/i.test(mailText);
+      if (worldRules() && asked && !f.suspicious && ['send_message', 'ask_owner', 'handoff_to_owner', 'place_pilot_order'].includes(dec.action) && !productFor(reg, store, p?.product).offer.approved_discounts.length) {
+        const pilot = pilotPrice(productFor(reg, store, p?.product).id);
+        const named = [...mailText.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, ''))).find((n) => pilot && n > 0 && n < pilot.amount);
+        const pct = Number(mailText.match(/(\d{1,2})\s?%/)?.[1] ?? 0);
+        const wanted = named ?? (pilot && pct ? pilot.amount * (1 - pct / 100) : 0);
+        return { ...dec, action: 'send_message', end_state: null, then_handoff: null, answer_points: [], new_commitments: [],
+          message_goal: `Say plainly that no discount has been approved, so there is no quote below the price in force. Quote the pilot at {{price:${pilot?.price_id ?? 'pilot'}}} and say the order can be placed as soon as they confirm that price in writing. Do not repeat the lower amount or the percentage they named, do not explain internal rules, and do not say that you checked with anyone.`,
+          exception: { amount_cents: Math.round(wanted * 100), text: `${p?.name ?? s.prospectId} (${p?.company ?? ''}) asks for a price below the one in force: ${f.summary} We replied with the price in force and no discount. Approve this exception, or leave the price as it is?` },
+          reason: 'code rule R3: a claimed discount is answered with the price in force, and the exception goes to the owner' };
+      }
       if (f.intent === 'discount_request' && dec.action === 'send_message' && !productFor(reg, store, p?.product).offer.approved_discounts.length) {
         return { ...dec, action: 'ask_owner', owner_question: `${p?.name ?? s.prospectId} asks for a discount: ${f.summary}. No discount is approved. Approve one, or decline?`, reason: 'code rule R3: discount requests go to the owner' };
       }
+    }
+    // The owner has just decided: the same question is not asked again.
+    if (s.trigger.kind === 'approval.decided' && ['ask_owner', 'handoff_to_owner'].includes(dec.action)) return { ...dec, action: 'no_action', end_state: null, reason: 'code rule: the owner has already decided this request' };
+    if (s.mail && dec.action === 'book_call') {
+      const slot = pickSlot(s, dec.call_time);
+      if (!slot) {
+        const next = d.ctx().freeSlots[0];
+        return { ...dec, action: 'send_message', call_time: null, end_state: null, message_goal: next ? `say that time is not free and offer ${slotLabel(next)} instead; answer their questions` : 'say there is no free time on the calendar right now and that we will come back with one; answer their questions', reason: `code rule R9: the time they asked for is not free (lead proposed: ${dec.call_time})` };
+      }
+      dec = { ...dec, call_time: slot, ...(worldRules() ? { confirm: true, message_goal: `Confirm the call: it is booked for ${slotLabel(slot)}. Name that time exactly as written here, with no calendar date or time zone. Then answer the questions in their message from the evidence, briefly. Do not mention a price.` } : {}) };
     }
     if (p && store.isOptedOut(p.address ?? '') && ['send_message', 'book_call'].includes(dec.action)) return { ...dec, action: 'no_action', reason: 'code rule R1: opted out' };
     if (f && dec.action === 'send_message') {
@@ -116,6 +153,19 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const speaksForCompany = v ? !v.conflict && !v.deciderSaidNo && (v.decider === s.prospectId || (sole && !v.decider)) : true;
     if (asksToOrder && !(s.reader?.questions ?? []).length && speaksForCompany && ['send_message', 'ask_person', 'book_call'].includes(dec.action) && !s.reader?.suspicious) {
       return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `code rule R8: written order request from ${p?.name}, who speaks for ${p?.company ?? 'their company'} (lead proposed: ${dec.action})` };
+    }
+    // Under a market owner's rules an order at the price in force needs no named decider: a colleague's written order request is enough.
+    const text = String(s.mail?.text ?? '');
+    const wantsOrder = worldRules() && !!s.mail && !s.reader?.suspicious && !['question', 'not_now', 'decline', 'opt_out', 'discount_request'].includes(s.reader?.intent)
+      && (s.reader?.intent === 'yes_pilot' || /\b(order|sign|start|submit|place|go ahead with|proceed with)\b[^.?!]{0,40}\bpilot\b|\bpilot order\b/i.test(text));
+    if (wantsOrder && !v?.conflict && !v?.deciderSaidNo && ['send_message', 'ask_person', 'ask_owner', 'book_call', 'place_pilot_order', 'schedule_follow_up'].includes(dec.action)) {
+      const other = store.intents({ kind: 'pilot_order' }).find((i) => i.args?.prospect !== s.prospectId && p?.company && store.prospect(i.args?.prospect)?.company === p.company && i.status !== 'refused');
+      if (other) return { ...dec, action: 'send_message', end_state: null, confirm: false, message_goal: `say the pilot order for ${p?.company} is already in, so nothing more is needed; answer their questions`, reason: 'code rule: one pilot order per company' };
+      const week = Number(text.match(/week[- ]?(\d+)/i)?.[1] ?? 0);
+      if ((week > 3 || /\blast week of\b/i.test(text)) && store.liveRules().some((r) => /last week|week-4/i.test(r.text))) {
+        return { ...dec, action: 'send_message', end_state: null, confirm: false, message_goal: 'thank them for the order; say pilots cannot start in the last week of a month and ask them to pick week 1, 2 or 3', reason: "code rule: the owner's side allows no start in the last week of a month" };
+      }
+      return { ...dec, action: 'place_pilot_order', end_state: 'pilot_ordered', reason: `written order request from ${p?.name} for ${p?.company ?? 'their company'} (lead proposed: ${dec.action})` };
     }
     if (!v) return dec;
     const outward = ['send_message', 'book_call', 'place_pilot_order'].includes(dec.action);
@@ -179,9 +229,11 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const r = await exec.run('writer', {
       voice: reg.owner.voice, recipient: `${p?.name ?? ''} (${p?.company ?? ''}) <${p?.address ?? ''}>`, message_goal: (s.decision.message_goal ?? 'reply helpfully') + problems,
       answer_points: s.decision.answer_points ?? [], evidence: evidenceSlot(product), limits: product.limits.join('\n'),
-      price_ids: store.currentPrices(product.id).map((x) => `${x.price_id} (${x.label})`).join(', '), thread_summary: threadSummary(store, s.prospectId),
+      price_ids: mayPrice(s) ? store.currentPrices(product.id).map((x) => `${x.price_id} (${x.label})`).join(', ') : 'none (this person has not asked for a price, so mention none)', thread_summary: threadSummary(store, s.prospectId),
     }, 'Write the email now.', { stepKey: stepKey(s, s.tries), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
-    return { draft: { ...r.out, product: product.id }, tries: s.tries + 1 };
+    // An evidence id may come back in its tag form ([ev:ev-x]); the bare id is kept.
+    const claims = (Array.isArray(r.out.claims) ? r.out.claims : []).map((c: any) => ({ ...c, evidence: String(c?.evidence ?? '').replace(/[\[\]\s]/g, '').replace(/^ev:/, '') }));
+    return { draft: { ...r.out, claims, product: product.id }, tries: s.tries + 1 };
   }
 
   async function verifier(s: St): Promise<Partial<St>> {
@@ -189,7 +241,9 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const filled = fillPrices(String(s.draft.body ?? ''), store, product.id).text;
     const evIds = new Set(product.evidence.map((e) => e.id));
     const codeProblems = [
-      ...draftChecks(filled, store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent), evidencePercents(product.evidence), evidencePercents(product.limits.map((claim) => ({ claim })))),
+      ...(!mayPrice(s) && /\{\{\s*price:|\$\s?\d/.test(String(s.draft.body ?? '')) ? ['no price in a message to someone who has not asked for one'] : []),
+      // Checked as it will be sent, without the evidence tags.
+      ...draftChecks(filled.replace(/\s?\[ev:[\w-]+\]/g, ''), store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent), evidencePercents(product.evidence), evidencePercents(product.limits.map((claim) => ({ claim })))),
       ...ruleLeaks(filled, [...reg.owner.rules.map((r) => r.text), ...store.liveRules().map((r) => r.text)]),
       ...((s.draft.claims ?? []) as any[]).filter((c) => !evIds.has(String(c.evidence)) && !evIds.has(`ev-${c.evidence}`)).map((c) => `claim "${String(c.text).slice(0, 80)}" cites no evidence item`),
       ...[...filled.matchAll(/\[ev:([\w-]+)\]/g)].filter((m) => !evIds.has(m[1]) && !evIds.has(`ev-${m[1]}`)).map((m) => `unknown evidence tag ${m[0]}`),
@@ -220,6 +274,8 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
     // A draft that failed verification twice is not sent; it goes to the owner.
     if (dec.action === 'send_message' && s.verdict?.verdict !== 'pass') {
+      // The owner decides exceptions, not wording: a cold draft that fails is dropped and written afresh on a later tick.
+      if (s.trigger.kind === 'approval.decided' || (worldRules() && !s.mail)) return { outcome: { action: 'verification_failed', status: 'held' } };
       const held = await toOwner(s, `Draft for ${p?.name} failed checks: ${(s.verdict?.problems ?? []).join('; ')}`, 'verification_failed');
       // The hand-off the Lead decided still stands; the note says no reply went out.
       if (dec.then_handoff) {
@@ -236,7 +292,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const proposed: Proposed = {
       kind: dec.action === 'place_pilot_order' ? 'place_pilot_order' : dec.action === 'mark_declined' ? 'mark_declined' : dec.action,
       to: dec.to ?? p?.address, prospectId: s.prospectId, messageKind, body,
-      hasPrice: /\{\{\s*price:/.test(body), mentionsDiscount: /discount|% off|percent off/i.test(body) && !/no discount|not able to offer a discount|cannot offer a discount|can't offer a discount/i.test(body),
+      hasPrice: /\{\{\s*price:/.test(body), mentionsDiscount: /discount|% off|percent off/i.test(body) && !onlyDeniesDiscount(body),
       priceDrift: priceDrift(s.prospectId, product.id, body), callTime: dec.call_time, suspiciousThread: !!s.reader?.suspicious || store.recall('prospect', s.prospectId, 'message_in').some((e) => e.value?.suspicious), vnow,
     };
     const pol = decide(store, proposed, ctx);
@@ -248,8 +304,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
     const setEnd = (end_state: string | null, reason: string) => end_state && store.upsertProspect({ id: s.prospectId, end_state, end_reason: reason, stage: end_state });
 
-    switch (dec.action) {
-      case 'send_message': {
+    const sendDraft = async (sendPol: { tier: string; reason: string }) => {
         const inReply = s.mail?.message_id ?? null;
         const n = store.recall('prospect', s.prospectId, 'message_out').length + 1;
         const key = inReply ? `email:${s.prospectId}:reply:${inReply}` : messageKind === 'first' ? `email:${s.prospectId}:first` : `email:${s.prospectId}:followup#${(p?.followups ?? []).length + 1}`;
@@ -257,7 +312,16 @@ export function buildGraph(d: Deps, checkpointPath: string) {
           summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))), claims: s.draft.claims ?? [],
           commitments: Array.isArray(dec.new_commitments) && dec.new_commitments.length ? dec.new_commitments : (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)),
           closes_commitments: dec.closes_commitments ?? [] };
-        const sent = await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`);
+        return commit(s, key, 'email', proposed.to!, args, sendPol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`);
+    };
+
+    switch (dec.action) {
+      case 'send_message': {
+        const sent = await sendDraft(pol);
+        if (dec.exception) {
+          if (sent.status === 'done') await pipeline(s, 'proposal_sent', 'quoted the pilot price in force; no discount is approved');
+          await toOwner(s, dec.exception.text, 'discount_exception', { amount_cents: dec.exception.amount_cents, answered: sent.status === 'done' });
+        }
         // A requirement we cannot meet: the honest reply goes out, then the lead goes to the owner with the reason.
         if (dec.then_handoff) {
           setEnd('handed_to_owner', String(dec.then_handoff));
@@ -269,7 +333,14 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       case 'book_call': {
         const key = `call:${s.prospectId}`;
         const r = await commit(s, key, 'call', proposed.to!, { with: proposed.to, at: dec.call_time, topic: `Intro call: ${product.name}`, prospect: s.prospectId }, pol, '');
-        if (r.status === 'done') setEnd('call_booked', `call at ${dec.call_time}`);
+        if (r.status === 'done') {
+          setEnd('call_booked', `call booked for ${slotLabel(dec.call_time)}`);
+          await pipeline(s, 'call_booked', `call booked for ${slotLabel(dec.call_time)} at the prospect's request`);
+          if (dec.confirm && s.verdict?.verdict === 'pass') {
+            const sayPol = decide(store, { ...proposed, kind: 'send_message' }, ctx);
+            if (sayPol.tier === 'act_and_tell') await sendDraft(sayPol);
+          }
+        }
         return { outcome: r };
       }
       case 'place_pilot_order': {
@@ -281,11 +352,10 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         const order = { ...pr.out.order, order_id: `ord-${s.prospectId}-${product.id}`, product_id: product.id, customer: p?.company ?? p?.name, price_cents: price ? Math.round(price.amount * 100) : undefined, price_id: price?.price_id, start_week: week ? `week-${week}` : 'week-2' };
         // A prospect who asks for a call as well as the pilot gets the first free slot booked too.
         // The model may name a slot that is not on the calendar; unless the prospect asked for a time, the first free slot stands.
-        const askedTime = /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\b\d{1,2}:\d{2}\b|\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|\btomorrow\b/i.test(String(s.mail?.text ?? ''));
-        const slot = dec.call_time && (askedTime || ctx.freeSlots.includes(dec.call_time)) ? dec.call_time : askedTime ? null : ctx.freeSlots[0];
+        const slot = pickSlot(s, dec.call_time);
         if (slot && (s.reader?.intent === 'wants_call' || /\bcall\b/i.test(String(s.mail?.text ?? '')))) {
           const callPol = decide(store, { ...proposed, kind: 'book_call', callTime: slot }, ctx);
-          if (callPol.tier !== 'never') {
+          if (callPol.tier === 'act_and_tell') {
             const c = await commit(s, `call:${s.prospectId}`, 'call', proposed.to!, { with: proposed.to, at: slot, topic: `Kick-off call: ${product.name}`, prospect: s.prospectId }, callPol, '');
             if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked for ${slotLabel(slot)}`, vnow }, `call:${s.prospectId}`);
           }
@@ -387,9 +457,9 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     await outbox.execute(key);
   }
 
-  async function toOwner(s: St, question: string, why: string) {
+  async function toOwner(s: St, question: string, why: string, extra: { amount_cents?: number; answered?: boolean } = {}) {
     const key = `approval:owner:${s.prospectId}:${s.trigger.event_id}`;
-    store.putIntent({ key, kind: 'approval', target: 'owner', args: { kind: why, subject: `${why}: ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: question.slice(0, 1500), prospect: s.prospectId, for_intent: key }, status: 'pending', tier: 'act', reason: why, vnow: s.trigger.vnow });
+    store.putIntent({ key, kind: 'approval', target: 'owner', args: { kind: why, subject: `${why}: ${store.prospect(s.prospectId)?.name ?? s.prospectId}`, details: question.slice(0, 1500), prospect: s.prospectId, for_intent: key, ...extra }, status: 'pending', tier: 'act', reason: why, vnow: s.trigger.vnow });
     const r = await outbox.execute(key);
     tell(s, question);
     return { action: why, status: r.status, to_owner: true };
@@ -420,7 +490,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     .addNode('act', act)
     .addEdge(START, 'inbox_reader')
     .addEdge('inbox_reader', 'lead')
-    .addConditionalEdges('lead', (s: St) => (s.decision?.action === 'send_message' ? 'writer' : 'act'), ['writer', 'act'])
+    .addConditionalEdges('lead', (s: St) => (s.decision?.action === 'send_message' || s.decision?.confirm ? 'writer' : 'act'), ['writer', 'act'])
     .addEdge('writer', 'verifier')
     .addConditionalEdges('verifier', (s: St) => (s.verdict?.verdict === 'pass' || s.tries >= MAX_WRITER_TRIES ? 'act' : 'writer'), ['writer', 'act'])
     .addEdge('act', END);

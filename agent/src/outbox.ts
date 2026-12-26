@@ -114,9 +114,10 @@ export class Outbox {
         const p = this.store.prospect(a.prospect);
         this.store.upsertProspect({ id: a.prospect, followups: [...(p?.followups ?? []), i.vnow ?? new Date().toISOString()] });
       }
-      // A message that quoted a price is recorded as a quote in the world's CRM, once per price.
-      for (const u of (r.prices_used ?? []) as { price_id: string; amount: number }[]) {
-        const qk = `quote:${a.prospect}:${a.product}:${u.price_id}:${Math.round(u.amount * 100)}`;
+      // A message that quoted a price is recorded as one quote for the company at that price: the pilot price when it is there.
+      const quoted = (r.prices_used ?? []) as { price_id: string; amount: number }[];
+      for (const u of [quoted.find((x) => /pilot/i.test(x.price_id)) ?? quoted[0]].filter(Boolean)) {
+        const qk = `quote:${String(this.store.prospect(a.prospect)?.company ?? a.prospect).toLowerCase()}:${a.product}:${u.price_id}:${Math.round(u.amount * 100)}`;
         if (!this.store.intent(qk)) { this.store.putIntent({ key: qk, kind: 'quote', target: a.prospect, args: { prospect: a.prospect, product_id: a.product, price_cents: Math.round(u.amount * 100), discount_pct: 0, approval_id: '' }, status: 'pending', tier: 'act', reason: 'record the quote sent', vnow: i.vnow }); void this.execute(qk); }
       }
       if (a.prospect) {

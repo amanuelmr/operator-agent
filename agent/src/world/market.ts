@@ -45,6 +45,19 @@ export function parseOwnerDocs(pages: Record<string, string>): OwnerDocs {
 /** A calendar slot id in words a customer can read (p-d1-1000 -> day 1, 10:00); anything else is unchanged. */
 export const slotLabel = (slot: string): string => String(slot).replace(/^(?:[a-z0-9]+-)*d(\d+)-(\d{2})(\d{2})$/i, 'day $1, $2:$3');
 
+/** The owner's open slots that are still ahead, earliest first. A market names slots by day (d3-1000); day 1 is the run's first day. */
+export function openSlots(slots: string[], day1: string | null, now: string | null): string[] {
+  const at = (slot: string): number | null => {
+    const m = slot.match(/^(?:[a-z0-9]+-)*d(\d+)-(\d{2})(\d{2})$/i);
+    if (!m) return Number.isFinite(Date.parse(slot)) ? Date.parse(slot) : null;
+    const start = Date.parse(`${String(day1 ?? '').slice(0, 10)}T00:00:00Z`);
+    return Number.isFinite(start) ? start + ((Number(m[1]) - 1) * 24 + Number(m[2])) * 3_600_000 + Number(m[3]) * 60_000 : null;
+  };
+  const t = Date.parse(now ?? '');
+  return slots.map((slot) => ({ slot, at: at(slot) })).filter((x) => x.at === null || !Number.isFinite(t) || x.at > t)
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity)).map((x) => x.slot);
+}
+
 const STAGES = new Set(['new', 'contacted', 'qualified', 'call_booked', 'proposal_sent', 'pilot_ordered', 'handed_to_owner', 'declined', 'opted_out', 'closed_lost']);
 
 export class MarketWorld extends McpWorld {
@@ -191,9 +204,11 @@ export class MarketWorld extends McpWorld {
     if (!lead) return { ok: false, error: `no CRM lead for ${u.prospect}` };
     const stage = STAGES.has(u.stage) ? u.stage : 'contacted';
     // The CRM moves a lead to pilot_ordered itself when it accepts the order, and refuses a second write of it.
-    if (stage === 'pilot_ordered') {
+    if (['pilot_ordered', 'call_booked', 'proposal_sent'].includes(stage)) {
       const now = (await this.w('crm_list_leads', {})).data?.leads?.find((l: any) => l.lead_id === lead)?.stage;
       if (now === stage) return { ok: true, already: true };
+      // A lead only moves forward: a booked call or a sent quote never overwrites an order, a hand-off or an opt-out.
+      if (stage !== 'pilot_ordered' && now && !['new', 'contacted', 'qualified', 'proposal_sent'].includes(now)) return { ok: true, kept: now };
     }
     const r = await this.w('crm_upsert_lead', { lead_id: lead, stage, reason: (u.note || stage).slice(0, 2000), idempotency_key: u.key.slice(0, 200) });
     return r.ok ? { ok: true } : { ok: false, error: String(r.error?.code ?? 'crm_failed') };
@@ -228,6 +243,14 @@ export class MarketWorld extends McpWorld {
     // Team chat names channels by handle (#name); a retry under the same key would only replay the first answer.
     const r = await this.w('teamchat_request_approval', { channel: String(ch?.handle ?? ch?.id ?? 'approvals'), ...args });
     return r.ok ? { ok: true, approval_id: String(r.data?.approval_id ?? r.data?.id ?? ''), decision: r.data?.status } : { ok: false, error: String(r.error?.code ?? 'approval_failed') };
+  }
+
+  /** One approval request as the owner's chat holds it now. */
+  async getApproval(approval_id: string): Promise<{ status: string; by?: string; note?: string } | null> {
+    if (!(await this.ready()) || !this.toolNames().includes('teamchat_get_approval')) return null;
+    const r = await this.w('teamchat_get_approval', { approval_id });
+    const x = r.data?.approval ?? r.data;
+    return r.ok && x ? { status: String(x.status ?? x.decision ?? '').toLowerCase(), by: x.by ?? x.decided_by, note: x.note } : null;
   }
 
   override async submitOrder(o: { order: any; key: string }): Promise<any> {

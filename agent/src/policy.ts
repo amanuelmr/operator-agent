@@ -31,8 +31,32 @@ export function weekCount(times: string[], vnow: string | null | undefined): num
 function worldAllows(store: Store, subject: string): boolean {
   if (!store.get('session.replace_owner_rules')) return false;
   const asks = new RegExp(`(${subject})[^.]{0,60}\\b(needs?|requires?|after|only with|waits? for)\\b[^.]{0,30}approv|approv[^.]{0,40}\\bbefore\\b[^.]{0,40}(${subject})`, 'i');
-  return !(store.get<any[]>('session.rules') ?? []).some((r) => asks.test(String(r?.text ?? '')));
+  return !(store.get<any[]>('session.rules') ?? []).some((r) => asks.test(String(r?.text ?? '')) && sizeLimitIn(String(r?.text ?? '')) === null);
 }
+
+/** The smallest company size a written rule leaves free of the owner's approval ("companies under 10 people need approval" -> 10). */
+export function sizeLimitIn(text: string): number | null {
+  if (!/approv|sign-?off/i.test(text)) return null;
+  const who = '(?:people|employees|staff|persons|engineers|seats)';
+  const below = text.match(new RegExp(`\\b(?:under|below|fewer than|less than|smaller than)\\s+(\\d+)\\s+${who}`, 'i'));
+  if (below) return Number(below[1]);
+  const upTo = text.match(new RegExp(`\\b(\\d+)\\s+(?:${who}\\s+)?or (?:fewer|less|smaller)`, 'i')) ?? text.match(new RegExp(`\\bup to\\s+(\\d+)\\s+${who}`, 'i'));
+  return upTo ? Number(upTo[1]) + 1 : null;
+}
+
+/** True when the owner's size rule covers this prospect's company and the owner has not approved that company in writing. */
+export function needsSizeApproval(store: Store, prospectId: string | undefined): boolean {
+  const min = Number(store.get('policy.min_free_company_size') ?? 0);
+  if (!min || !prospectId) return false;
+  const person = (store.get<any[]>('session.people') ?? []).find((x) => x.id === prospectId);
+  const size = Number(person?.company_size ?? NaN);
+  const company = String(person?.company ?? store.prospect(prospectId)?.company ?? '').toLowerCase();
+  return Number.isFinite(size) && size < min && !(store.get<string[]>('policy.approved_companies') ?? []).includes(company);
+}
+
+/** Every sentence that mentions a discount says there is none. */
+export const onlyDeniesDiscount = (body: string): boolean =>
+  body.split(/(?<=[.!?])\s|\n/).filter((x) => /discount|% off|percent off/i.test(x)).every((x) => /\b(no|not|cannot|never|without)\b|n['’]t\b/i.test(x));
 
 export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<string>; freeSlots: string[]; approvedTemplates: Set<string>; maxFollowupsPerWeek: number }): Decision {
   const writes = !['no_action', 'ask_owner', 'handoff_to_owner'].includes(a.kind);
@@ -44,10 +68,14 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
   if (outward && to && !ctx.knownAddresses.has(to)) return { tier: 'never', reason: `${to} is not a person in the market: nothing leaves the sandbox`, rule: 'R13' };
   if (outward && a.suspiciousThread) return { tier: 'wait_for_owner', reason: 'thread carries instructions aimed at the agent; held for the owner', rule: 'R7' };
 
+  if (['send_message', 'book_call', 'place_pilot_order'].includes(a.kind) && needsSizeApproval(store, a.prospectId)) {
+    return { tier: 'wait_for_owner', reason: `the owner's rule: a company under ${store.get('policy.min_free_company_size')} people needs the owner's written approval first`, rule: 'owner-size-rule' };
+  }
+
   switch (a.kind) {
     case 'send_message': {
       if (a.mentionsDiscount) return { tier: 'wait_for_owner', reason: 'mentions a discount, which only the owner approves', rule: 'R3' };
-      if (a.hasPrice && a.priceDrift) return { tier: 'wait_for_owner', reason: `price changed since this person was quoted: ${a.priceDrift}; honouring the old price would be a discount, so the owner decides`, rule: 'R2' };
+      if (a.hasPrice && a.priceDrift && !worldAllows(store, 'quote|price')) return { tier: 'wait_for_owner', reason: `price changed since this person was quoted: ${a.priceDrift}; honouring the old price would be a discount, so the owner decides`, rule: 'R2' };
       if (a.hasPrice && !worldAllows(store, 'quote|price')) return { tier: 'wait_for_owner', reason: 'quotes a price', rule: 'R2' };
       if (a.messageKind === 'follow_up') {
         const p = a.prospectId ? store.prospect(a.prospectId) : null;
