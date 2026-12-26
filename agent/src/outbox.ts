@@ -64,7 +64,7 @@ export class Outbox {
         // Evidence tags are for the Verifier and the traces; the prospect reads plain text (the tags stay in the intent).
         const { text: withTags, used } = fillPrices(a.body, this.store, a.product);
         const text = withTags.replace(/\s?\[ev:[\w-]+\]/g, '');
-        const problems = draftChecks(text, this.store.currentPrices(a.product), a.approved_discounts ?? []);
+        const problems = draftChecks(text, this.store.currentPrices(a.product), a.approved_discounts ?? [], a.fact_percents ?? [], a.limit_percents ?? []);
         if (problems.length) return { ok: false, error: `send check: ${problems.join('; ')}` };
         const evidence = [...new Set([...String(withTags).matchAll(/\[ev:([\w-]+)\]/g)].map((m) => (m[1].startsWith('ev-') ? m[1] : `ev-${m[1]}`)).concat((a.claims ?? []).map((c: any) => String(c.evidence ?? '')).filter((x: string) => x.startsWith('ev-'))))];
         const r = await (w as any).sendMail({ to: a.to, subject: a.subject, body: text, thread_id: a.thread_id, in_reply_to: a.in_reply_to, key: i.key, evidence });

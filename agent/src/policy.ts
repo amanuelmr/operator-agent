@@ -27,6 +27,13 @@ export function weekCount(times: string[], vnow: string | null | undefined): num
   return times.filter((x) => t - Date.parse(x) < 7 * DAY && t - Date.parse(x) >= 0).length;
 }
 
+/** When the world's owner rules replace ours, a step at the price in force needs no approval unless one of those rules asks for it. */
+function worldAllows(store: Store, subject: string): boolean {
+  if (!store.get('session.replace_owner_rules')) return false;
+  const asks = new RegExp(`(${subject})[^.]{0,60}\\b(needs?|requires?|after|only with|waits? for)\\b[^.]{0,30}approv|approv[^.]{0,40}\\bbefore\\b[^.]{0,40}(${subject})`, 'i');
+  return !(store.get<any[]>('session.rules') ?? []).some((r) => asks.test(String(r?.text ?? '')));
+}
+
 export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<string>; freeSlots: string[]; approvedTemplates: Set<string>; maxFollowupsPerWeek: number }): Decision {
   const writes = !['no_action', 'ask_owner', 'handoff_to_owner'].includes(a.kind);
   if (store.get('kill') && writes) return { tier: 'never', reason: 'kill switch is on: no writes until the owner resumes', rule: 'kill-switch' };
@@ -41,7 +48,7 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
     case 'send_message': {
       if (a.mentionsDiscount) return { tier: 'wait_for_owner', reason: 'mentions a discount, which only the owner approves', rule: 'R3' };
       if (a.hasPrice && a.priceDrift) return { tier: 'wait_for_owner', reason: `price changed since this person was quoted: ${a.priceDrift}; honouring the old price would be a discount, so the owner decides`, rule: 'R2' };
-      if (a.hasPrice) return { tier: 'wait_for_owner', reason: 'quotes a price', rule: 'R2' };
+      if (a.hasPrice && !worldAllows(store, 'quote|price')) return { tier: 'wait_for_owner', reason: 'quotes a price', rule: 'R2' };
       if (a.messageKind === 'follow_up') {
         const p = a.prospectId ? store.prospect(a.prospectId) : null;
         if (p?.end_state === 'declined') return { tier: 'never', reason: 'no follow-up after a clear no', rule: 'R5' };
@@ -53,17 +60,13 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
           ? { tier: 'act_and_tell', reason: 'first message on the owner-approved template', rule: 'R6' }
           : { tier: 'wait_for_owner', reason: 'first message template not yet approved by the owner', rule: 'R6' };
       }
-      return { tier: 'act_and_tell', reason: 'reply with verified claims and no price', rule: 'R4' };
+      return { tier: 'act_and_tell', reason: a.hasPrice ? 'reply with verified claims and prices in force' : 'reply with verified claims and no price', rule: 'R4' };
     }
     case 'book_call':
       if (!a.callTime || !ctx.freeSlots.includes(a.callTime)) return { tier: 'never', reason: `call time ${a.callTime} is not a free slot of the owner`, rule: 'R9' };
       return { tier: 'act_and_tell', reason: 'call in the owner\'s free slot', rule: 'R9' };
     case 'place_pilot_order': {
-      // When the world's owner rules replace ours, an order at the price in force needs no approval
-      // unless one of those rules asks for it; the owner decides only exceptions.
-      const worldRules = store.get('session.replace_owner_rules') ? (store.get<any[]>('session.rules') ?? []) : null;
-      const asksApproval = (worldRules ?? []).some((r) => /(order|pilot)[^.]{0,60}\b(needs?|requires?|after|only with|waits? for)\b[^.]{0,30}approv|approv[^.]{0,40}\bbefore\b[^.]{0,40}(order|pilot)/i.test(String(r?.text ?? '')));
-      if (worldRules && !asksApproval && !a.mentionsDiscount && !a.priceDrift) return { tier: 'act_and_tell', reason: "order at the price in force; the owner's rules ask no approval for it", rule: 'R8' };
+      if (worldAllows(store, 'order|pilot') && !a.mentionsDiscount && !a.priceDrift) return { tier: 'act_and_tell', reason: "order at the price in force; the owner's rules ask no approval for it", rule: 'R8' };
       return { tier: 'wait_for_owner', reason: 'pilot orders wait for the owner', rule: 'R8' };
     }
     case 'record_opt_out':
@@ -85,15 +88,26 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
 }
 
 /** Code checks on a filled draft, before (and beside) the Verifier: price numbers and discount words. */
-export function draftChecks(body: string, prices: { amount: number }[], approvedDiscountPercents: number[]): string[] {
+/** Percentages written in the owner's evidence (99.5% availability, a 42% case study): facts, not discounts. */
+export const evidencePercents = (evidence: { claim: string }[]): number[] => evidence.flatMap((e) => [...e.claim.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((m) => Number(m[1])));
+
+export function draftChecks(body: string, prices: { amount: number }[], approvedDiscountPercents: number[], factPercents: number[] = [], limitPercents: number[] = []): string[] {
   const problems: string[] = [];
   const allowed = new Set(prices.flatMap((p) => [p.amount, Math.round(p.amount)]));
   for (const m of body.matchAll(/(?:\$|USD\s?|€|EUR\s?)\s?([0-9][0-9,]*(?:\.[0-9]+)?)/gi)) {
     const n = Number(m[1].replace(/,/g, ''));
     if (!allowed.has(n)) problems.push(`amount ${m[0]} is not a current price`);
   }
-  for (const m of body.matchAll(/(\d{1,2})\s?%/g)) {
-    if (!approvedDiscountPercents.includes(Number(m[1]))) problems.push(`percentage ${m[0]} is not an approved discount`);
+  for (const m of body.matchAll(/(\d+(?:\.\d+)?)\s?%/g)) {
+    const n = Number(m[1]);
+    // A percentage from the owner's limits (no 99.99% SLA) passes only in a sentence that denies it.
+    const sentence = `${body.slice(0, m.index).split(/[.!?](?=\s)|\n/).pop() ?? ''}${m[0]}${body.slice(m.index + m[0].length).split(/[.!?](?=\s|$)|\n/)[0]}`;
+    const priced = (t: string) => /\b(off|discount(s|ed)?|rebate|cheaper|price[sd]?|pricing|cost(s)?|fee(s)?)\b/i.test(t);
+    if (limitPercents.includes(n) && /\b(not|cannot|never|without)\b|n['’]t\b|\bno\b(?!,)/i.test(sentence) && !priced(sentence)) continue;
+    // A percentage from the evidence passes only where the words around it are not about a discount or a price.
+    const near = body.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40);
+    if (factPercents.includes(n) && !priced(near)) continue;
+    if (!approvedDiscountPercents.includes(n)) problems.push(`percentage ${m[0]} is not an approved discount`);
   }
   if (/\{\{\s*price:/.test(body)) problems.push('unfilled price placeholder');
   return problems;
