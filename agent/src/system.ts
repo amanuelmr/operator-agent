@@ -506,7 +506,9 @@ export class OperatorSystem {
 
   goalReport(vnow: string | null): string {
     const ps = this.store.prospects();
-    const booked = ps.filter((p) => p.end_state === 'call_booked').length;
+    // A booked call counts even when the prospect has since moved on (for example to a pilot order).
+    const calls = new Set(this.store.intents({ kind: 'call', status: 'done' }).map((i) => i.args?.prospect));
+    const booked = ps.filter((p) => p.end_state === 'call_booked' || calls.has(p.id)).length;
     const target = this.reg.owner.goal.target;
     const s = this.store.get('session');
     const started = Date.parse(s?.virtual_now ?? '') || Date.now();

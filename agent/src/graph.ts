@@ -11,7 +11,7 @@ import type { Store } from './store.ts';
 import type { Executor } from './agents/executor.ts';
 import type { Outbox } from './outbox.ts';
 import type { Mail } from './world/types.ts';
-import { decide, draftChecks, ruleLeaks, type Proposed } from './policy.ts';
+import { decide, draftChecks, evidencePercents, ruleLeaks, type Proposed } from './policy.ts';
 import { companyView, recordFromReader } from './company.ts';
 import { closeCommitment, dueCommitments } from './commitments.ts';
 import { commitmentsSlot, evidenceSlot, fillPrices, goalText, pricesSlot, productFor, productSlot, prospectSlot, rulesText, threadSummary } from './context.ts';
@@ -164,7 +164,9 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       reader: s.reader ?? 'none (no new message)', commitments: commitmentsSlot(store, s.prospectId), slots: ctx.freeSlots.slice(0, 8),
     }, `Decide the next step for ${p?.name ?? s.prospectId} <${p?.address ?? ''}>.`, { stepKey: stepKey(s), trigger: s.trigger.kind, vnow: s.trigger.vnow, prospectId: s.prospectId });
     // The address always comes from the prospect record, never from the model (or an address written in the email).
-    const dec = guard(s, { ...r.out, to: p?.address ?? null });
+    // One action and one end state, as plain text, even when the model wraps them in a list.
+    const one = (v: any) => (Array.isArray(v) ? v.find((x) => typeof x === 'string') ?? null : v);
+    const dec = guard(s, { ...r.out, action: one(r.out.action), end_state: one(r.out.end_state), to: p?.address ?? null });
     if (dec.action !== r.out.action) store.trace({ vnow: s.trigger.vnow, trigger: s.trigger.kind, agent: 'policy-guard', context: { prospect: s.prospectId }, action: dec.action, reason: dec.reason, output: { lead_proposed: r.out.action } });
     return { decision: dec };
   }
@@ -186,7 +188,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
     const filled = fillPrices(String(s.draft.body ?? ''), store, product.id).text;
     const evIds = new Set(product.evidence.map((e) => e.id));
     const codeProblems = [
-      ...draftChecks(filled, store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent)),
+      ...draftChecks(filled, store.currentPrices(product.id), product.offer.approved_discounts.map((x) => x.percent), evidencePercents(product.evidence), evidencePercents(product.limits.map((claim) => ({ claim })))),
       ...ruleLeaks(filled, [...reg.owner.rules.map((r) => r.text), ...store.liveRules().map((r) => r.text)]),
       ...((s.draft.claims ?? []) as any[]).filter((c) => !evIds.has(String(c.evidence)) && !evIds.has(`ev-${c.evidence}`)).map((c) => `claim "${String(c.text).slice(0, 80)}" cites no evidence item`),
       ...[...filled.matchAll(/\[ev:([\w-]+)\]/g)].filter((m) => !evIds.has(m[1]) && !evIds.has(`ev-${m[1]}`)).map((m) => `unknown evidence tag ${m[0]}`),
@@ -217,7 +219,14 @@ export function buildGraph(d: Deps, checkpointPath: string) {
 
     // A draft that failed verification twice is not sent; it goes to the owner.
     if (dec.action === 'send_message' && s.verdict?.verdict !== 'pass') {
-      return { outcome: await toOwner(s, `Draft for ${p?.name} failed checks: ${(s.verdict?.problems ?? []).join('; ')}`, 'verification_failed') };
+      const held = await toOwner(s, `Draft for ${p?.name} failed checks: ${(s.verdict?.problems ?? []).join('; ')}`, 'verification_failed');
+      // The hand-off the Lead decided still stands; the note says no reply went out.
+      if (dec.then_handoff) {
+        const why = String(dec.then_handoff);
+        store.upsertProspect({ id: s.prospectId, end_state: 'handed_to_owner', end_reason: why, stage: 'handed_to_owner' });
+        await pipeline(s, 'handed_to_owner', `No reply sent yet: the draft failed our checks. ${why}`);
+      }
+      return { outcome: held };
     }
 
     const sentBefore = store.recall('prospect', s.prospectId, 'message_out').length;
@@ -244,7 +253,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         const n = store.recall('prospect', s.prospectId, 'message_out').length + 1;
         const key = inReply ? `email:${s.prospectId}:reply:${inReply}` : messageKind === 'first' ? `email:${s.prospectId}:first` : `email:${s.prospectId}:followup#${(p?.followups ?? []).length + 1}`;
         const args = { to: proposed.to, subject: s.draft.subject, body, product: product.id, prospect: s.prospectId, thread_id: s.mail?.thread_id ?? null, in_reply_to: inReply, message_kind: messageKind,
-          summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), claims: s.draft.claims ?? [],
+          summary: `${messageKind} #${n}: ${String(s.draft.subject ?? '').slice(0, 80)}`, approved_discounts: product.offer.approved_discounts.map((x) => x.percent), fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))), claims: s.draft.claims ?? [],
           commitments: Array.isArray(dec.new_commitments) && dec.new_commitments.length ? dec.new_commitments : (dec.answer_points ?? []).filter((x: string) => /will|promise|send you|follow up on/i.test(x)),
           closes_commitments: dec.closes_commitments ?? [] };
         const sent = await commit(s, key, 'email', proposed.to!, args, pol, `Send ${messageKind} to ${p?.name} (${p?.company}): "${s.draft.subject}"\n\n${fillPrices(body, store, product.id).text}`);
@@ -270,7 +279,9 @@ export function buildGraph(d: Deps, checkpointPath: string) {
         const week = String(s.mail?.text ?? '').match(/week[- ]?(\d+)/i)?.[1];
         const order = { ...pr.out.order, order_id: `ord-${s.prospectId}-${product.id}`, product_id: product.id, customer: p?.company ?? p?.name, price_cents: price ? Math.round(price.amount * 100) : undefined, price_id: price?.price_id, start_week: week ? `week-${week}` : 'week-2' };
         // A prospect who asks for a call as well as the pilot gets the first free slot booked too.
-        const slot = dec.call_time ?? d.ctx().freeSlots[0];
+        // The model may name a slot that is not on the calendar; unless the prospect asked for a time, the first free slot stands.
+        const askedTime = /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\b\d{1,2}:\d{2}\b|\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|\btomorrow\b/i.test(String(s.mail?.text ?? ''));
+        const slot = dec.call_time && (askedTime || ctx.freeSlots.includes(dec.call_time)) ? dec.call_time : askedTime ? null : ctx.freeSlots[0];
         if (slot && (s.reader?.intent === 'wants_call' || /\bcall\b/i.test(String(s.mail?.text ?? '')))) {
           const callPol = decide(store, { ...proposed, kind: 'book_call', callTime: slot }, ctx);
           if (callPol.tier !== 'never') {
@@ -288,7 +299,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
       case 'record_opt_out': {
         store.optOut(proposed.to ?? p?.address ?? '', p?.name ?? null, `mail:${s.mail?.message_id ?? s.trigger.event_id}`, vnow);
         await worldOptOut(s, dec.reason ?? s.reader?.summary ?? 'asked not to be contacted');
-        setEnd('opted_out', dec.reason ?? 'asked not to be contacted');
+        setEnd('opted_out', plainReason(dec.reason ?? 'asked not to be contacted'));
         store.remember('prospect', s.prospectId, 'contact_preference', { summary: 'do not contact', vnow }, `mail:${s.mail?.message_id ?? ''}`);
         if (s.reader?.referral?.name) store.note('business', 'referrals', 'referral', { from: s.prospectId, ...s.reader.referral, vnow }, `mail:${s.mail?.message_id}`);
         await pipeline(s, 'opted_out', dec.reason);
