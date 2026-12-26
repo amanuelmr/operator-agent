@@ -605,7 +605,8 @@ test('the owner\'s people are asked one at a time, and a failed refresh keeps th
   world.people_.push({ id: 'o2', name: 'Bruk Alem', address: 'bruk@owner.test', role: 'Finance', kind: 'owner_person' });
   let open = 0, most = 0;
   world.askPerson = async (q: any) => { world.asked.push(q); most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 10)); open--; return { ok: true, answer: 'No Sunday mail.' }; };
-  const { sys } = await opened(world);
+  const { sys } = make(world);
+  await sys.startSessionTool(START);
   assert.equal(world.asked.length, 2);
   assert.equal(most, 1);
   sys.store.set('session.owner_people', [{ id: 'o1', role: 'Operations lead' }]);
