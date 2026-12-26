@@ -2,7 +2,7 @@
 // (email:p09:reply:m123, call:p09, pilot_order:p09, approval:email:p09:first). Execution claims the
 // intent (pending -> sending) so two workers can never send it twice; a crash mid-send leaves it in
 // `sending`, and recovery asks the world whether it went out: yes -> done, no -> sent again with the
-// same key, cannot tell -> `unknown`, handed to the owner and never retried automatically.
+// same key, cannot tell -> held for the owner with an approval request, never retried automatically.
 
 import { slotLabel } from './world/market.ts';
 import type { Store, Intent } from './store.ts';
@@ -142,13 +142,21 @@ export class Outbox {
     const out: { key: string; outcome: string }[] = [];
     const w = this.world();
     for (const i of statuses.flatMap((st) => this.store.intents({ status: st }))) {
-      if (i.status === 'unknown' && i.result?.recovered === 'cannot tell') continue; // already handed to the owner
       let seen: boolean | null = null;
       if (w && i.kind === 'email') seen = await w.wasSent(i.key, i.args.to, i.args.subject).catch(() => null);
       if (seen === null && w?.idempotent?.(i.kind)) seen = false; // the world dedupes by key: resending with the same key is safe
       if (seen === true) { this.store.setIntent(i.key, 'done', { recovered: true }); out.push({ key: i.key, outcome: 'found in world: marked done' }); }
       else if (seen === false) { this.store.setIntent(i.key, 'pending'); out.push({ key: i.key, outcome: 'not in world: will send again with the same key' }); }
-      else { this.store.setIntent(i.key, 'unknown', { recovered: 'cannot tell' }); out.push({ key: i.key, outcome: 'cannot tell: held for the owner, never retried automatically' }); }
+      else {
+        // Cannot tell whether it went out: hold it for the owner. Approved -> sent again with the same key; rejected -> refused.
+        this.store.setIntent(i.key, 'awaiting_owner', { recovered: 'cannot tell' });
+        const akey = `approval:delivery-unknown:${i.key}`;
+        if (!this.store.intent(akey)) {
+          this.store.putIntent({ key: akey, kind: 'approval', target: 'owner', args: { kind: 'delivery_unknown', subject: `Delivery unknown: ${i.kind} to ${i.target ?? i.args?.to ?? ''}`, details: `After a restart the system cannot tell whether "${i.key}" reached the world. Approve to send it again with the same key, or reject to leave it.`, for_intent: i.key, prospect: i.args?.prospect }, status: 'pending', tier: 'act', reason: 'delivery unknown after a restart: held for the owner', vnow: null });
+          await this.execute(akey).catch(() => null);
+        }
+        out.push({ key: i.key, outcome: 'cannot tell: held for the owner, never retried automatically' });
+      }
     }
     this.log('outbox.recovered', { count: out.length, out });
     return out;

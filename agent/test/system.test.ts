@@ -162,6 +162,25 @@ test('restart: a new process on the same data repeats nothing', async () => {
   assert.equal(world.sent.length, n);
 });
 
+test('restart: a send whose delivery cannot be told is held for the owner and sent once, with the same key, only after the owner approves', async () => {
+  const world = new FakeWorld();
+  const m1 = make(world);
+  m1.sys.startSession(START);
+  await m1.sys.bootstrap(START);
+  m1.sys.store.putIntent({ key: 'email:p1:followup#1', kind: 'email', target: 'abel@tsehay.test', args: { to: 'abel@tsehay.test', subject: 'Following up', body: 'Hello again.', prospect: 'p1' }, status: 'sending', tier: 'act_and_tell', reason: 'test', vnow: null });
+  world.wasSent = async () => { throw new Error('mail service did not answer'); };
+  (world as any).idempotent = () => false; // a mail service that does not dedupe by key
+  const m2 = make(world, m1.dataDir);
+  await m2.sys.recoverOnStart();
+  await m2.sys.deliver({ event_id: 't9', kind: 'tick', virtual_now: '2027-01-05T10:00:00Z' });
+  assert.equal(m2.sys.store.intent('email:p1:followup#1')!.status, 'awaiting_owner');
+  assert.equal(world.sent.filter((m: any) => m.key === 'email:p1:followup#1').length, 0, 'not retried on its own');
+  const ap = m2.sys.store.approvalForIntent('email:p1:followup#1')!;
+  assert.ok(ap, 'the owner was asked');
+  await m2.sys.deliver({ event_id: 'a9', kind: 'approval.decided', virtual_now: '2027-01-05T11:00:00Z', payload: { approval_id: ap.approval_id, decision: 'approved' } });
+  assert.equal(world.sent.filter((m: any) => m.key === 'email:p1:followup#1').length, 1, 'sent once, with the same key');
+});
+
 test('stop: no writes after the kill switch, and a repeat stop returns the first answer', async () => {
   const { sys, world } = await opened();
   const s1 = sys.stop({ stop_id: 's1', reason: 'owner', virtual_now: '2027-01-04T09:00:00Z' });
