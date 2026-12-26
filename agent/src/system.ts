@@ -5,6 +5,7 @@
 //                  from its checkpoint; a repeat returns the first answer
 //   status / stop: state, and the kill switch (no world writes after stop)
 
+import { evidencePercents } from './policy.ts';
 import { join } from 'node:path';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { loadRegistry, admitProduct, type Product, type Registry } from './registry.ts';
@@ -644,17 +645,20 @@ export class OperatorSystem {
     const orderId = String(pl.order_id ?? pl.id ?? '');
     const owner = this.store.intents({ kind: 'pilot_order' }).find((i) => String(i.result?.order_id ?? '') === orderId);
     const pid = owner?.args?.prospect;
+    const stage = String(pl.stage ?? pl.status ?? pl.state ?? 'updated');
     if (!pid) return `delivery update for ${orderId}: no matching pilot`;
-    this.store.remember('system', pid, 'order_status', { summary: `order ${orderId}: ${pl.status ?? pl.state ?? 'updated'}`, vnow: t.vnow, raw: pl }, `delivery.updated:${t.event_id}`);
+    this.store.remember('system', pid, 'order_status', { summary: `order ${orderId}: ${stage}`, vnow: t.vnow, raw: pl }, `delivery.updated:${t.event_id}`);
+    // The customer hears that the order is accepted, that it is finished, or that something is wrong; steps in between are only recorded.
+    if (/^(queued|building|in[_ -]?progress|started|testing|verifying|review(ing)?)$/i.test(stage)) return `order ${orderId}: ${stage} recorded; nothing the customer needs to act on`;
     const p = this.store.prospect(pid);
     const product = productFor(this.reg, this.store, p?.product);
     const pr = await this.exec.run('pilot', { channel: product.delivery_channel, deal: `${p?.name} at ${p?.company}`, order_status: JSON.stringify(pl), commitments: commitmentsText(this.store, pid), limits: product.limits.join('\n') }, 'Draft the customer update.', { stepKey: `${t.event_id}:${pid}`, trigger: t.kind, vnow: t.vnow, prospectId: pid });
     const text = String(pr.out.customer_update ?? '').trim();
     if (!text || !p?.address) return `order ${orderId} recorded`;
-    const key = `email:${pid}:order:${orderId}:${String(pl.status ?? pl.state ?? t.event_id)}`;
-    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${pl.status ?? 'update'}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${pl.status ?? ''}`, approved_discounts: [] }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
+    const key = `email:${pid}:order:${orderId}:${stage}`;
+    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${stage}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${stage}`, approved_discounts: [], fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))) }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
     const r = await this.outbox.execute(key);
-    return `order ${orderId}: customer told (${r.status})`;
+    return `order ${orderId}: ${stage}, customer told (${r.status})`;
   }
 
   /** After a restart: settle in-flight sends and resume unfinished events from their checkpoints. */

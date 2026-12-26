@@ -42,6 +42,9 @@ export function parseOwnerDocs(pages: Record<string, string>): OwnerDocs {
   };
 }
 
+/** A calendar slot id in words a customer can read (p-d1-1000 -> day 1, 10:00); anything else is unchanged. */
+export const slotLabel = (slot: string): string => String(slot).replace(/^(?:[a-z0-9]+-)*d(\d+)-(\d{2})(\d{2})$/i, 'day $1, $2:$3');
+
 const STAGES = new Set(['new', 'contacted', 'qualified', 'call_booked', 'proposal_sent', 'pilot_ordered', 'handed_to_owner', 'declined', 'opted_out', 'closed_lost']);
 
 export class MarketWorld extends McpWorld {
@@ -174,6 +177,11 @@ export class MarketWorld extends McpWorld {
     const lead = this.leadIdFor(u.prospect);
     if (!lead) return { ok: false, error: `no CRM lead for ${u.prospect}` };
     const stage = STAGES.has(u.stage) ? u.stage : 'contacted';
+    // The CRM moves a lead to pilot_ordered itself when it accepts the order, and refuses a second write of it.
+    if (stage === 'pilot_ordered') {
+      const now = (await this.w('crm_list_leads', {})).data?.leads?.find((l: any) => l.lead_id === lead)?.stage;
+      if (now === stage) return { ok: true, already: true };
+    }
     const r = await this.w('crm_upsert_lead', { lead_id: lead, stage, reason: (u.note || stage).slice(0, 2000), idempotency_key: u.key.slice(0, 200) });
     return r.ok ? { ok: true } : { ok: false, error: String(r.error?.code ?? 'crm_failed') };
   }

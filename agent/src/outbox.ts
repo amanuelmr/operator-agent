@@ -4,6 +4,7 @@
 // `sending`, and recovery asks the world whether it went out: yes -> done, no -> sent again with the
 // same key, cannot tell -> `unknown`, handed to the owner and never retried automatically.
 
+import { slotLabel } from './world/market.ts';
 import type { Store, Intent } from './store.ts';
 import type { World } from './world/types.ts';
 import { fillPrices } from './context.ts';
@@ -118,7 +119,7 @@ export class Outbox {
     }
     if (i.kind === 'call' && a.prospect) {
       closeOn(this.store, a.prospect, 'call_booked', `kept in ${i.key}`, i.vnow);
-      addCommitment(this.store, a.prospect, { text: `hold the call booked at ${a.at}`, closes_when: 'call_held' }, `outbox:${i.key}`, i.vnow);
+      addCommitment(this.store, a.prospect, { text: `hold the call booked for ${slotLabel(a.at)}`, closes_when: 'call_held' }, `outbox:${i.key}`, i.vnow);
     }
     if (i.kind === 'pilot_order') {
       this.store.remember('system', a.prospect, 'pilot_order', { order_id: r.order_id, vnow: i.vnow, key: i.key }, `outbox:${i.key}`);

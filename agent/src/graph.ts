@@ -4,6 +4,7 @@
 // replayed node costs nothing. Rules that must always hold are enforced in code here and in policy.ts,
 // not left to a prompt.
 
+import { slotLabel } from './world/market.ts';
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import type { Registry } from './registry.ts';
@@ -286,7 +287,7 @@ export function buildGraph(d: Deps, checkpointPath: string) {
           const callPol = decide(store, { ...proposed, kind: 'book_call', callTime: slot }, ctx);
           if (callPol.tier !== 'never') {
             const c = await commit(s, `call:${s.prospectId}`, 'call', proposed.to!, { with: proposed.to, at: slot, topic: `Kick-off call: ${product.name}`, prospect: s.prospectId }, callPol, '');
-            if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked at ${slot}`, vnow }, `call:${s.prospectId}`);
+            if (c.status === 'done') store.remember('prospect', s.prospectId, 'fact', { summary: `call booked for ${slotLabel(slot)}`, vnow }, `call:${s.prospectId}`);
           }
         }
         const r = await commit(s, key, 'pilot_order', proposed.to ?? s.prospectId, { order, prospect: s.prospectId }, pol, `Place the pilot order for ${p?.company}: ${JSON.stringify(pr.out.order ?? {}).slice(0, 600)}`);
