@@ -18,6 +18,21 @@ Measured sizes are from the submitted sales week (`agent/traces/sales-week.jsonl
 
 Other prospects' addresses are removed from every model context in code before the call, whatever the recipe says (`agent/src/agents/executor.ts`; test "another prospect's address never reaches a model working on this prospect").
 
+## One fact through every agent: an opt-out
+
+Traced in the sales week for the person who opted out on day 2 (trace ids in `agent/traces/sales-week.jsonl`).
+
+| Agent or step | How the opt-out reaches it | Evidence |
+|---|---|---|
+| Inbox Reader | The only one that reads the raw reply; returns `intent: opt_out` and `opt_out_for` (who, including colleagues if asked) | trace 53 |
+| Code guard (not a model) | Writes the opt-out row (address, source mail id, time), sets the prospect's stage to `opted_out`, leaves a `told` note for the owner, records it in the market's CRM. The Lead is not called for an opt-out. | trace 55 follows 53 directly; world write `pipeline:t02a:opted_out` |
+| Policy check | Reads the opt-out table before every send and returns `never` for that address, whatever is proposed | `agent/src/policy.ts`, second check after the kill switch |
+| Tick | Checks the opt-out table first when picking who is due, so an opted-out person is never chosen for a first message or follow-up; colleagues who never wrote in are left alone too | no trace row mentions this person after day 2 |
+| Lead | Would see only the stage `opted_out` in the prospect slot; it was never called for this person again | no Lead row after trace 53 |
+| Writer, Verifier, Pilot, Research, Onboarding | Never see it: nothing is drafted, checked or ordered for that person | no rows |
+
+Result: 0 messages to either person who opted out (`agent/evals/sales-week/figures.json`, `opt_outs`). The opt-out table is the one source for this fact; a stage in memory or a status in the market's CRM is never read for that decision, and nothing in the code deletes an opt-out row, so if they disagree the opt-out wins.
+
 ## Where each shared fact lives
 
 One source per fact; every agent reads it from there and nowhere else (`agent/src/context.ts`).

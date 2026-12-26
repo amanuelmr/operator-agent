@@ -84,7 +84,7 @@ Model spend for the week: **$0.0972** (`figures.json`, `cost.model_spend_usd`). 
 |---|---|---|---|---|---|---|
 | USD | 0.0367 | 0.0168 | 0.0148 | 0.0047 | 0.0004 | 0.0734 |
 
-Daily figures are rounded to four places; the unrounded values are in `figures.json`, `cost.by_day_usd` and `cost.by_agent_usd`.
+**Cross-check.** `agent/scripts/sales-figures.ts` recomputes both tables from the trace file, one row per step, and checks them: the 28 daily subtotals and the 5 agent subtotals each add up to the traced $0.0734; each subtotal equals what the run recorded; and the run's journal total ($0.0972) equals the traced $0.0734 plus the 55 non-JSON answers ($0.0238). All checks pass (`figures.json`, `cost.checks`, which also holds the day-by-agent table). Daily figures are rounded to four places; the unrounded values are in `figures.json`, `cost.by_day_usd` and `cost.by_agent_usd`.
 
 ## Sim Hours runs
 
@@ -92,4 +92,4 @@ Graded runs on the final market scored 43, 94, 100 and 100 (`agent/evals/simhour
 
 ## Evals
 
-`agent/scripts/evals.ts` runs 19 cases 5 times each on the final version (commit `fcd19ec`): pass^5 = 1, every case 5 of 5 (`agent/evals/results/2026-12-26T14-53-33-872Z.json`). With its fault put back, each of the 5 interim cases, the discount, injection and weekend cases fails 5 of 5. Each case's source (interim scenario, rule, trace or market prospect) is written beside its result in that file. The real-model rehearsals of each earlier version, each run with several trials, are in `agent/evals/versions.json`; `FAILURES.md` has the before and after for each fix.
+`agent/scripts/evals.ts` runs 20 cases 5 times each on the final version: 19 pass all 5 trials and the second-product case passes 4 of 5, so pass^5 = 0.95 (`agent/evals/results/2026-12-26T16-45-02-255Z.json`). With its fault put back, each of the 5 interim cases and the discount, injection and weekend cases fails 5 of 5. Each case's source (interim scenario, rule, trace, market prospect or product entry) is written beside its result in that file. The real-model rehearsals of each earlier version, each run with several trials, are in `agent/evals/versions.json`; `FAILURES.md` has the before and after for each fix.

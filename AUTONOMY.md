@@ -25,6 +25,8 @@ What the system does alone, what waits for the owner and what it never does. Eve
 | A discount request or claimed discount, a suspicious thread, a draft that failed verification three times | R3, R7, R4: handed to the owner, nothing conceded | owner decisions on `handoff_to_owner`, `ask_owner` and `verification_failed` requests (`agent/evals/sales-week/figures.json`, `messages.owner_approvals_by_kind_and_decision`) | 11 |
 | A repeated owner decision | already decided: nothing is asked or sent again | 166, 339, 497 (`policy-guard`) | 3 |
 
+**One approval end to end.** Policy trace 328 gives a pilot order the tier "wait for the owner" (R8); the request goes to the owner as `ap-13`, tied to the intent `pilot_order:t12a`; the owner's decision is trace 345; only then is the order sent, once, with the same key and carrying `ap-13` (`agent/evals/sales-week/results.json`, `world_writes`, day 8). A decision is accepted only from one of the owner's people, only if the owner's chat still reads approved, and only once per id (`onApproval` in `agent/src/system.ts`; test "a queue default is not the owner").
+
 The owner's 25 decisions are the `owner` rows (first: trace 1). In the sales week they come from `agent/market/owner-script.json`.
 
 ## Never does

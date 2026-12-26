@@ -35,6 +35,7 @@ Scores and axes are in `agent/evals/simhours/runs.json`; the graded market's nam
 | Failure | Found in | Fix | Before | After |
 |---|---|---|---|---|
 | 7 first messages went out on a Saturday or Sunday although the owner's operations lead had said no first messages on a weekend; the rule was stored as text but no code checked it | `agent/evals/sales-week/run-1-before-weekday-fix/results.json` (days 6 and 7) | A first message on a Saturday or Sunday is held while such a rule is live and goes on the next weekday (`policy.ts` `noWeekendFirstMessages`); test and eval case added | 7 weekend first messages; eval case `trace-weekend-first-message` 0 of 5 with the check removed | 0 weekend first messages; the 10 held were sent on weekdays (`agent/evals/sales-week/results.json`); eval case 5 of 5 |
+| After a restart, a send whose delivery could not be told was marked `unknown` and left; the owner was not actually asked | Review of the restart path after the interview, 26 Dec | It now becomes an owner approval request: approved, it is sent once with the same key; rejected, it is dropped (`agent/src/outbox.ts` `recover`); test added | Test "a send whose delivery cannot be told…" fails on the earlier code (no approval request) | Test passes; 56 of 56 |
 | Two replies failed because the model's answer was not JSON | Sales week run 1, days 5 and 6 | Already handled: the event is kept and retried at the next tick (`system.ts`); eval case added to keep it so | eval case `trace-model-not-json` | 5 of 5 |
 
 ## Known failures not fixed
