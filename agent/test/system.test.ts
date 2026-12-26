@@ -480,3 +480,19 @@ test('no reply carries a decimal number, even when the event cost something', as
   assert.ok(Number(a.usage.cost_usd) > 0);
   assert.equal(decimals(a), false);
 });
+
+test('a question to the owner that times out is asked again, and an answered one is not', async () => {
+  const world = new FakeWorld();
+  const real = world.askPerson.bind(world);
+  let fails = 2;
+  world.askPerson = async (q: any) => { if (fails-- > 0) throw new Error('Request timed out'); return real(q); };
+  const { sys } = await opened(world);
+  assert.equal(world.asked.length, 0, 'both tries at the start were lost');
+  await sys.deliver({ event_id: 't-ask-1', kind: 'tick', virtual_now: '2027-01-05T09:00:00Z', payload: {} });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(sys.store.liveRules().some((r) => /Keren Stack/.test(r.text)), 'the late answer becomes a rule');
+  assert.equal(world.asked.length, 1);
+  await sys.deliver({ event_id: 't-ask-2', kind: 'tick', virtual_now: '2027-01-06T09:00:00Z', payload: {} });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(world.asked.length, 1);
+});

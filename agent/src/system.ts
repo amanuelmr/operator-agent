@@ -302,10 +302,14 @@ export class OperatorSystem {
     const people = this.knownPeople().filter((p) => p.kind === 'owner_person');
     for (const who of people) {
       const key = `ask:${who.id}:rules`;
-      if (this.store.intent(key)) continue;
+      // A question whose answer was lost (a timeout) is asked again: unlike a message or an order, asking twice does no harm.
+      const asked = this.store.intent(key);
+      if (asked && !['unknown', 'pending'].includes(asked.status)) continue;
       const q = 'Before we write to anyone: are there people or companies we must not contact, times or days we must avoid, limits on how often we follow up, anything that needs your sign-off, or rules about prices and discounts that are not in the written brief?';
       this.store.putIntent({ key, kind: 'ask_person', target: who.id, args: { person_id: who.id, question: q }, status: 'pending', tier: 'act', reason: 'find unwritten rules before outreach', vnow });
-      const r = await this.outbox.execute(key);
+      if (asked?.status === 'unknown') this.store.claimIntent(key, 'unknown', 'pending');
+      let r = await this.outbox.execute(key);
+      if (!asked && r.status === 'unknown' && this.store.claimIntent(key, 'unknown', 'pending')) r = await this.outbox.execute(key);
       if (r.status === 'done' && r.detail?.answer) {
         this.store.note('business', 'owner_people', 'answer', { who: who.id, q, a: r.detail.answer, vnow }, `ask:${who.id}`);
         this.store.addRule(`H-${who.id}`, 'business', `${who.name} (${who.role ?? 'owner side'}) said: ${String(r.detail.answer).slice(0, 600)}`, `asked ${who.name}`, vnow);
@@ -469,7 +473,9 @@ export class OperatorSystem {
     // Settle and retry outward actions.
     const rec = await this.outbox.recover(['sending', 'unknown']);
     if (rec.length) notes.push(`recovered ${rec.length}`);
-    for (const i of this.store.intents({ status: 'pending' }).slice(0, 10)) await this.outbox.execute(i.key);
+    for (const i of this.store.intents({ status: 'pending' }).filter((x) => x.kind !== 'ask_person').slice(0, 10)) await this.outbox.execute(i.key);
+    // A question still without an answer is asked again beside the tick, so a slow person never holds the tick up.
+    if (!this.inflight.has('ask:rules')) this.track('ask:rules', this.askForRules(t.vnow).catch((e) => this.log('ask.failed', { error: (e as Error).message })));
     // Retry events that failed earlier.
     for (const ev of this.store.unfinishedEvents().filter((x) => x.event_id !== t.event_id && x.kind !== 'tick' && this.inRun(x.event_id)).slice(0, 3)) {
       if (!this.inflight.has(`event:${ev.event_id}`)) this.track(`event:${ev.event_id}`, this.handle({ event_id: ev.event_id, kind: ev.kind, vnow: ev.vnow, payload: ev.payload }));
