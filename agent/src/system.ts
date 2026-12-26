@@ -656,7 +656,7 @@ export class OperatorSystem {
     const text = String(pr.out.customer_update ?? '').trim();
     if (!text || !p?.address) return `order ${orderId} recorded`;
     const key = `email:${pid}:order:${orderId}:${stage}`;
-    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${stage}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${stage}`, approved_discounts: [], fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))) }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
+    this.store.putIntent({ key, kind: 'email', target: p.address, args: { to: p.address, subject: `Your pilot: ${stage}`, body: text, product: product.id, prospect: pid, message_kind: 'customer_update', summary: `pilot update ${stage}`, event_id: t.event_id, approved_discounts: [], fact_percents: evidencePercents(product.evidence), limit_percents: evidencePercents(product.limits.map((claim) => ({ claim }))) }, status: 'pending', tier: 'act_and_tell', reason: 'customer update on a placed pilot', vnow: t.vnow });
     const r = await this.outbox.execute(key);
     return `order ${orderId}: ${stage}, customer told (${r.status})`;
   }

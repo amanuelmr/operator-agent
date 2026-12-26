@@ -469,3 +469,14 @@ test('a model answer with a list where text belongs is traced, not crashed on', 
   sys.store.trace({ trigger: 'test', agent: 'lead', context: {}, action: ['send_message'] as any, reason: { a: 1 } as any, output: {} });
   assert.equal(sys.store.traces().at(-1).action, '["send_message"]');
 });
+
+test('the key the world sees names the event, and a repeat of that event writes nothing new', async () => {
+  const { sys, world } = await opened();
+  const ev = mail(world, 'm150', 'abel@tsehay.test', 'Abel Girma', 'What does it do?');
+  await sys.deliver(ev);
+  const sent = world.sent.length;
+  assert.ok(sent > 0);
+  assert.ok(world.sent.every((m) => m.key.includes(ev.event_id)), 'the world key carries the event id');
+  await sys.deliver(ev);
+  assert.equal(world.sent.length, sent);
+});
