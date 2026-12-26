@@ -91,7 +91,7 @@ export function fakeModel(agentId: string, system: string, user: string): any {
   }
   if (agentId === 'writer') {
     const goal = system.match(/What the message must achieve: (.*)/)?.[1] ?? '';
-    const price = /price/.test(goal);
+    const price = /(?<!no )price/.test(goal);
     return { subject: 'Re: your backlog', body: `Hi, every release passes a locked gate of checks [ev:ev-gate].${price ? ' The price is {{price:per-change}} per accepted change.' : ''} Best regards`, claims: [{ text: 'every release passes a gate', evidence: 'ev-gate' }] };
   }
   if (agentId === 'verifier') return { unbacked_claims: [], contradicts_limits: [], false_promises: /works on (ios|mobile)/i.test(system.split('Draft:')[1] ?? '') ? ['claims mobile support'] : [] };

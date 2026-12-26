@@ -8,7 +8,7 @@ import { slotLabel } from './world/market.ts';
 import type { Store, Intent } from './store.ts';
 import type { World } from './world/types.ts';
 import { fillPrices } from './context.ts';
-import { draftChecks } from './policy.ts';
+import { draftChecks, postProblems } from './policy.ts';
 import { addCommitment, closeCommitment, closeOn } from './commitments.ts';
 
 export type ExecResult = { status: Intent['status']; detail?: any };
@@ -70,6 +70,14 @@ export class Outbox {
         const evidence = [...new Set([...String(withTags).matchAll(/\[ev:([\w-]+)\]/g)].map((m) => (m[1].startsWith('ev-') ? m[1] : `ev-${m[1]}`)).concat((a.claims ?? []).map((c: any) => String(c.evidence ?? '')).filter((x: string) => x.startsWith('ev-'))))];
         const r = await (w as any).sendMail({ to: a.to, subject: a.subject, body: text, thread_id: a.thread_id, in_reply_to: a.in_reply_to, key: i.key, evidence });
         return { ...r, body_sent: text, prices_used: used };
+      }
+      case 'post': {
+        const problems = postProblems(String(a.body ?? ''), a.evidence_ids ?? [], a.fact_percents ?? [], a.limit_percents ?? []);
+        if (problems.length) return { ok: false, error: `send check: ${problems.join('; ')}` };
+        const evidence = [...new Set([...String(a.body).matchAll(/\[ev:([\w-]+)\]/g)].map((m) => (m[1].startsWith('ev-') ? m[1] : `ev-${m[1]}`)))];
+        const text = String(a.body).replace(/\s?\[ev:[\w-]+\]/g, '');
+        const r = await (w as any).publishPost({ channel: a.channel, text, evidence, key: i.key });
+        return { ...r, body_sent: text };
       }
       case 'call':
         return w.bookCall({ with: a.with, at: a.at, topic: a.topic, key: i.key });

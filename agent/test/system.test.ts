@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OperatorSystem } from '../src/system.ts';
 import { FakeWorld, fakeModel } from './fakes.ts';
-import { decide, draftChecks, evidencePercents, ruleLeaks } from '../src/policy.ts';
+import { decide, draftChecks, evidencePercents, postProblems, ruleLeaks } from '../src/policy.ts';
 import { addCommitment, allCommitments, openCommitments } from '../src/commitments.ts';
 import { prospectSlot } from '../src/context.ts';
 
@@ -495,4 +495,23 @@ test('a question to the owner that times out is asked again, and an answered one
   await sys.deliver({ event_id: 't-ask-2', kind: 'tick', virtual_now: '2027-01-06T09:00:00Z', payload: {} });
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(world.asked.length, 1);
+});
+
+test('a post goes out once, only when the owner rules provide for media posts, and only with known evidence and no price', async () => {
+  const { sys, world } = await opened();
+  const posts: any[] = [];
+  Object.assign(world, { postChannel: async () => 'brand_linkedin', publishPost: async (m: any) => { posts.push(m); return { ok: true, message_id: 'c1' }; } });
+  await sys.launchPost(null);
+  assert.equal(posts.length, 0, 'no rule about posts, no post');
+  sys.store.set('session.replace_owner_rules', true);
+  sys.store.set('session.rules', [{ id: 'R9', text: 'Keep media posts (LinkedIn/YouTube) aligned with verified evidence.' }]);
+  await sys.launchPost(null);
+  await sys.launchPost(null);
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].evidence.length > 0);
+  assert.doesNotMatch(posts[0].text, /\[ev:|\$/);
+  assert.deepEqual(postProblems('We gate every PR [ev:ev-a].', ['ev-a'], [], []), []);
+  assert.ok(postProblems('We gate every PR.', ['ev-a'], [], []).length > 0);
+  assert.ok(postProblems('Only $4,000 [ev:ev-a].', ['ev-a'], [], []).length > 0);
+  assert.ok(postProblems('Certified [ev:ev-zzz].', ['ev-a'], [], []).length > 0);
 });

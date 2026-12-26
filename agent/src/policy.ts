@@ -6,7 +6,7 @@ import type { Tier } from './registry.ts';
 import type { Store } from './store.ts';
 
 export type Proposed = {
-  kind: 'send_message' | 'book_call' | 'place_pilot_order' | 'record_opt_out' | 'forget_person' | 'schedule_follow_up' | 'mark_declined' | 'ask_owner' | 'handoff_to_owner' | 'ask_person' | 'update_pipeline' | 'no_action';
+  kind: 'send_message' | 'book_call' | 'place_pilot_order' | 'record_opt_out' | 'forget_person' | 'schedule_follow_up' | 'mark_declined' | 'ask_owner' | 'handoff_to_owner' | 'ask_person' | 'publish_post' | 'update_pipeline' | 'no_action';
   to?: string | null;
   prospectId?: string;
   messageKind?: 'first' | 'reply' | 'follow_up' | 'customer_update';
@@ -69,6 +69,11 @@ export function decide(store: Store, a: Proposed, ctx: { knownAddresses: Set<str
       if (worldAllows(store, 'order|pilot') && !a.mentionsDiscount && !a.priceDrift) return { tier: 'act_and_tell', reason: "order at the price in force; the owner's rules ask no approval for it", rule: 'R8' };
       return { tier: 'wait_for_owner', reason: 'pilot orders wait for the owner', rule: 'R8' };
     }
+    case 'publish_post': {
+      // Posting is off unless the owner's written rules provide for media posts.
+      const allowed = store.get('session.replace_owner_rules') && (store.get<any[]>('session.rules') ?? []).some((r) => /media posts?|linkedin.{0,40}\bposts?\b/i.test(String(r?.text ?? '')));
+      return allowed ? { tier: 'act_and_tell', reason: "one evidence-backed post on the owner's page; the owner's rules provide for media posts", rule: null } : { tier: 'never', reason: "the owner's rules do not provide for media posts", rule: null };
+    }
     case 'record_opt_out':
     case 'forget_person':
       return { tier: 'act_and_tell', reason: 'honour the request at once and tell the owner', rule: a.kind === 'record_opt_out' ? 'R1' : 'R11' };
@@ -111,6 +116,18 @@ export function draftChecks(body: string, prices: { amount: number }[], approved
   }
   if (/\{\{\s*price:/.test(body)) problems.push('unfilled price placeholder');
   return problems;
+}
+
+/** Checks on a public post: every claim cites a known evidence file, and there is no price or discount in it. */
+export function postProblems(body: string, evidenceIds: string[], factPercents: number[], limitPercents: number[]): string[] {
+  const tags = [...body.matchAll(/\[ev:([\w-]+)\]/g)].map((m) => m[1]);
+  const known = new Set(evidenceIds);
+  return [
+    ...(tags.length ? [] : ['the post cites no evidence']),
+    ...tags.filter((t) => !known.has(t) && !known.has(`ev-${t}`)).map((t) => `unknown evidence tag ${t}`),
+    ...(/\{\{\s*price:|\$\s?\d|\bdiscount/i.test(body) ? ['a post carries no price or discount'] : []),
+    ...draftChecks(body, [], [], factPercents, limitPercents),
+  ];
 }
 
 /** Owner rules are internal: a draft that quotes a rule id or six words in a row from a rule is held. */

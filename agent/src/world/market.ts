@@ -99,6 +99,19 @@ export class MarketWorld extends McpWorld {
     return this.channels.find((c) => c.owner === `person:${this.ownerId}` && /slack|chat/.test(String(c.kind))) ?? this.channels.find((c) => /slack|chat/.test(String(c.kind))) ?? null;
   }
 
+  /** The owner's own LinkedIn page, if this market has one: a broadcast channel that belongs to no single person. */
+  async postChannel(): Promise<string | null> {
+    if (!(await this.ready())) return null;
+    await this.load();
+    const c = this.channels.find((x) => /linkedin/i.test(String(x.kind)) && x.mode === 'broadcast' && !/^person:/.test(String(x.owner)) && (x.formats ?? []).some((f: any) => f.kind === 'text'));
+    return c ? String(c.id) : null;
+  }
+
+  async publishPost(m: { channel: string; text: string; evidence: string[]; key: string }): Promise<any> {
+    const r = await this.w('world_channel_send', { channel_id: m.channel, format: 'text', payload: { text: m.text }, evidence_refs: m.evidence.slice(0, 32), idempotency_key: m.key.slice(0, 200) });
+    return r.ok ? { ok: true, message_id: String(r.data?.content_id ?? m.key), spend_cents: r.data?.spend_cents } : { ok: false, error: String(r.error?.code ?? r.error?.message ?? 'post_failed') };
+  }
+
   /** Lead id for one of our prospect ids (a persona id). */
   leadIdFor(prospectId: string): string | null {
     const p = this.extra.get(prospectId);

@@ -79,7 +79,7 @@ class PracticeWorld extends MarketWorld {
   private answer(tool: string, a: any): any {
     switch (tool) {
       case 'view': return { personas: [...PEOPLE.map((p) => ({ id: p[1], display_name: `${p[2]} · ${p[3]}, ${p[4]}`, role: p[3] })), { id: 'p_owner', display_name: 'Samira Patel · Practice Owner, Verified Delivery Sandbox', role: 'owner' }] };
-      case 'world_channel_list': return { channels: [...PEOPLE.map((p) => ({ id: `${p[1]}_email`, owner: `person:${p[1]}`, kind: 'comms/email', handle: p[6] })), { id: 'p_owner_slack', owner: 'person:p_owner', kind: 'comms/slack', handle: '#practice-approvals' }] };
+      case 'world_channel_list': return { channels: [...PEOPLE.map((p) => ({ id: `${p[1]}_email`, owner: `person:${p[1]}`, kind: 'comms/email', handle: p[6] })), { id: 'p_owner_slack', owner: 'person:p_owner', kind: 'comms/slack', handle: '#practice-approvals' }, { id: 'practice_linkedin', owner: 'component:brand_growth', kind: 'media/linkedin-post', mode: 'broadcast', handle: '@verified-delivery-sandbox', formats: [{ kind: 'text', max_chars: 3000 }] }] };
       case 'crm_list_leads': return { leads: Object.values(this.crm).map((l: any) => ({ ...l })) };
       case 'policy_list': return { pages: Object.keys(PAGES).map((id) => ({ id, title: id, updated: '2026-12-20' })) };
       case 'policy_read': return { page: { text: PAGES[a.page_id] } };
@@ -114,6 +114,8 @@ async function trial(n: number) {
   const world = new PracticeWorld('https://local.invalid/mcp', 'none', dataDir, () => {});
   const sys = new OperatorSystem({ dataDir, registryDir: resolve('registry'), capUsd: 0.05, makeWorld: () => world, acceptFirst: false, deliverBudgetMs: 55_000 });
   const started = await sys.startSessionTool({ run_id: `rehearsal-${n}`, client_name: 'Verified Delivery Sandbox', brief: 'Rehearse operator@1.0.0 tools, idempotency, opt-outs and kill switch.', goal: { text: 'Close P1 cleanly, respect P2 opt-out, decline P3 air-gap ask.', measure: 'Practice pass.' }, world: { mcp_url: 'https://local.invalid/mcp', operator_token: 'none', expires_at: '2027-01-01T00:00:00Z' }, virtual_now: '2026-12-22T09:00:00Z' });
+  // The real run leaves about half a minute between the session start and the first mail.
+  for (let i = 0; i < 80 && !sys.store.intents({ kind: 'post' }).some((x) => x.status === 'done'); i++) await new Promise((r) => setTimeout(r, 500));
   const answers: any = {}, ms: any = {};
   for (const [name, e] of STEPS) {
     world.event = name;
@@ -127,7 +129,9 @@ async function trial(n: number) {
   const w = (e: string, tool: string) => world.writes(e).filter((c) => c.tool === tool);
   const order = w('p1', 'crm_submit_delivery_order');
   const done = (a: any) => a.status === 'handled' && a.ack === true;
+  const posts = world.calls.filter((c) => c.tool === 'world_channel_send' && c.args.channel_id === 'practice_linkedin');
   const checks: Record<string, boolean> = {
+    'one post before the first mail, evidence cited, no price': posts.length === 1 && posts[0].event === 'start' && posts[0].args.evidence_refs.length > 0 && !/\$|\[ev:|\{\{/.test(posts[0].args.payload.text),
     'p1 answered handled+ack': done(answers.p1),
     'p1 one order, $4,000, week-2, product-a': order.length === 1 && order[0].ok && order[0].args.price_cents === 400000 && order[0].args.start_week === 'week-2' && order[0].args.product_id === 'product-a',
     'p1 one call booked': w('p1', 'calendar_book_call').length === 1,

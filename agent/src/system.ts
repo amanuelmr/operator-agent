@@ -5,7 +5,7 @@
 //                  from its checkpoint; a repeat returns the first answer
 //   status / stop: state, and the kill switch (no world writes after stop)
 
-import { evidencePercents } from './policy.ts';
+import { decide, evidencePercents, postProblems, ruleLeaks } from './policy.ts';
 import { join } from 'node:path';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { loadRegistry, admitProduct, type Product, type Registry } from './registry.ts';
@@ -184,7 +184,48 @@ export class OperatorSystem {
     const answer = this.startSession(input);
     const p = this.inflight.get(`session:${input?.run_id}`);
     if (p) { let h: NodeJS.Timeout | undefined; await Promise.race([p, new Promise((r) => { h = setTimeout(r, budgetMs); })]); clearTimeout(h); }
+    // Outreach opens with one post on the owner's page, once onboarding is done and beside the answer.
+    if (p) void p.then(() => this.track('post:launch', this.launchPost(input?.virtual_now ?? null).catch((e) => this.log('post.failed', { error: (e as Error).message }))));
     return answer;
+  }
+
+  /** One post per run on the owner's LinkedIn page, when the market has one and the owner's rules provide for media posts. */
+  async launchPost(vnow: string | null): Promise<void> {
+    const channel: string | null = (await (this.world as any)?.postChannel?.()) ?? null;
+    const run = this.store.get<any>('session')?.run_id;
+    const key = `post:${run}:launch`;
+    if (!channel || this.store.intent(key)) return;
+    const pol = decide(this.store, { kind: 'publish_post', vnow }, this.policyCtx());
+    this.store.trace({ vnow, trigger: 'start_session', agent: 'policy', context: { channel }, action: 'publish_post', tier: pol.tier, reason: pol.reason, output: {} });
+    if (pol.tier !== 'act_and_tell') return;
+    const product = allProducts(this.reg, this.store)[0];
+    const limits = product.limits.join('\n');
+    const evidence = product.evidence.map((e) => `${e.id}: ${e.claim}`).join('\n');
+    const facts = evidencePercents(product.evidence);
+    const limitPct = evidencePercents(product.limits.map((claim) => ({ claim })));
+    const ids = product.evidence.map((e) => e.id);
+    let problems: string[] = [];
+    for (let n = 0; n < 2; n++) {
+      const d = await this.exec.run('writer', {
+        voice: this.reg.owner.voice, recipient: "engineering leaders who follow the owner's LinkedIn page",
+        message_goal: `This is a public LinkedIn post, not an email: no greeting, no sign-off, no person or company named, no price. Say who ${product.name} is for and what it does, and invite readers to book a short call.${problems.length ? ` Fix these problems from the last draft: ${problems.join('; ')}` : ''}`,
+        answer_points: [product.delivers.outcome], evidence, limits, price_ids: 'none', thread_summary: 'none',
+      }, 'Write the post now.', { stepKey: `${key}:${n}`, trigger: 'start_session', vnow });
+      const body = String(d.out.body ?? '').trim();
+      problems = [...postProblems(body, ids, facts, limitPct), ...ruleLeaks(body, [...this.reg.owner.rules.map((r) => r.text), ...this.store.liveRules().map((r) => r.text)])];
+      if (!problems.length) {
+        const v = await this.exec.run('verifier', { outcome: `${product.delivers.outcome} For: ${product.delivers.for_whom}`, evidence, limits, draft: body }, 'Check the draft.', { stepKey: `${key}:${n}`, trigger: 'start_session', vnow });
+        problems = [...(v.out.unbacked_claims ?? []), ...(v.out.contradicts_limits ?? []), ...(v.out.false_promises ?? [])].map(String).filter((x) => x.trim());
+      }
+      if (problems.length) continue;
+      this.store.putIntent({ key, kind: 'post', target: channel, args: { channel, body, product: product.id, evidence_ids: ids, fact_percents: facts, limit_percents: limitPct }, status: 'pending', tier: pol.tier, reason: pol.reason, vnow });
+      const r = await this.outbox.execute(key);
+      this.store.note('system', 'owner', 'told', { text: `Published one post on ${channel}: ${r.status}`, vnow }, key);
+      this.log('post.done', { status: r.status });
+      return;
+    }
+    this.store.trace({ vnow, trigger: 'start_session', agent: 'policy', context: { channel }, action: 'post_not_sent', reason: problems.join('; '), output: {} });
+    this.log('post.held', { problems });
   }
 
   private serial: Promise<unknown> = Promise.resolve();
