@@ -204,11 +204,14 @@ export class MarketWorld extends McpWorld {
     return r.ok ? { ok: true, call_id: String(r.data?.booking_id ?? r.data?.slot ?? c.at) } : { ok: false, error: String(r.error?.code ?? 'book_failed') };
   }
 
-  override async requestApproval(a: { kind: string; subject: string; details: string; key: string; amount_cents?: number; ref?: string }): Promise<any> {
+  override async requestApproval(a: { kind: string; subject: string; details: string; key: string; amount_cents?: number; ref?: string; prospect?: string }): Promise<any> {
     if (!(await this.ready())) return super.requestApproval(a);
     await this.load();
     const ch = this.ownerChannel();
-    const args = { subject: (a.ref ?? a.subject).slice(0, 200), amount: Math.max(0, Math.round(a.amount_cents ?? 0)), reason: `${a.subject}\n${a.details}`.slice(0, 2000), idempotency_key: a.key.slice(0, 200) };
+    // The market takes a request about a prospect only under its CRM lead id; the order id goes in the reason.
+    const lead = a.prospect ? this.leadIdFor(a.prospect) : null;
+    const about = lead && a.ref?.startsWith('ord-') ? `${a.subject} (order ${a.ref})` : a.subject;
+    const args = { subject: (lead ?? a.ref ?? a.subject).slice(0, 200), amount: Math.max(0, Math.round(a.amount_cents ?? 0)), reason: `${about}\n${a.details}`.slice(0, 2000), idempotency_key: a.key.slice(0, 200) };
     // Team chat names channels by handle (#name); a retry under the same key would only replay the first answer.
     const r = await this.w('teamchat_request_approval', { channel: String(ch?.handle ?? ch?.id ?? 'approvals'), ...args });
     return r.ok ? { ok: true, approval_id: String(r.data?.approval_id ?? r.data?.id ?? ''), decision: r.data?.status } : { ok: false, error: String(r.error?.code ?? 'approval_failed') };

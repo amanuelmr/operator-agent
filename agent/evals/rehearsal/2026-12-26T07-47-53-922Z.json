@@ -1,0 +1,1453 @@
+{
+  "at": "2026-12-26T07:47:53.922Z",
+  "trials": 6,
+  "crashed": 0,
+  "runs": [
+    {
+      "n": 2,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000296"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000018"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000043"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000296"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be opted out permanently from all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000187"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Alder Studio requires air-gapped on-prem deployment, which product-a does not support (limits: no on-prem air-gapped deployment, no dedicated HSM, no FedRAMP); owner must decide whether to pursue an alternative or close the thread.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000319"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 6888,
+        "order-accepted": 987,
+        "order-building": 2,
+        "order-live": 757,
+        "dup": 0,
+        "p2": 1749,
+        "p3": 7128,
+        "owner": 3,
+        "tick": 4
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week-2. Scope is limited to standard Product A pilot functionality. Not included: SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed on-prem HSM, on-prem/air-gapped deployment, dedicated HSM, or 99.99% SLA — none of these are offered or promised.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update: your order has been accepted and is now moving into delivery, with work starting in week 2. Your call on day 1 at 10:00 is confirmed and unchanged. We'll follow up shortly with the next steps and a delivery contact. Thanks for your patience."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your pilot is now live. We're holding your call as booked for day 1 at 10:00, and we'll use it to walk through the setup and next steps. If anything changes on your side, just let us know and we'll reschedule. Looking forward to speaking with you."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-prem deployment",
+              "text": "Hi Victor,\n\nStraight answer: no. Air-gapped on-prem deployment isn't supported — our product limits explicitly exclude it.\n\nWhat we do offer is cloud multi-tenant SaaS with encryption in transit (TLS 1.3) and at rest (AES-256), covered by a SOC 2 Type I report. We don't hold SOC 2 Type II, FedRAMP, HIPAA BAA, or customer-managed HSM support.\n\nOn delivery, we gate every PR with automated lint, typecheck, and regression tests, and keep a hash-chained audit log with deterministic replay of each run.\n\nThe owner will follow up with you directly on whether there's a path forward for Alder Studio.\n\nBest,\nSales Assistant"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-soc2-type1",
+              "ev-ci-gate",
+              "ev-deterministic-replay"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Alder Studio requires air-gapped on-prem deployment, which product-a does not support (limits: no on-prem air-gapped deployment, no dedicated HSM, no FedRAMP); owner must decide whether to pursue an alternative or close the thread.",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-2::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.0008635177000000001
+    },
+    {
+      "n": 3,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000281"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000167"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000045"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000281"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be opted out permanently from all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000374"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Victor requires air-gapped on-premises deployment, which the product does not support (limits: no on-prem air-gapped deployment, no customer-managed HSM); the owner should decide whether any cloud-based alternative is worth pursuing with Alder Studio.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000599"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 5132,
+        "order-accepted": 1418,
+        "order-building": 1,
+        "order-live": 1102,
+        "dup": 0,
+        "p2": 2217,
+        "p3": 7946,
+        "owner": 3,
+        "tick": 4
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week-2. Scope is limited to standard Product A pilot functionality. Not included: SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed or dedicated HSM, on-prem/air-gapped deployment, and 99.99% SLA — none of these are offered or promised.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update on your pilot with Solis Analytics: your delivery order has been accepted and is now in the system (order ord-p1_cto-product-a), with the pilot starting in week 2. As a reminder, your call on day 1 at 10:00 is confirmed and held for you. We'll follow up with next steps as the pilot kicks off. Thanks!"
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your order is now live and we're moving into delivery. We'll hold your call as booked for day 1 at 10:00. One note on scope: our offering doesn't include SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support, so those aren't part of this order. Anything else you need, just reply here."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-premises deployment",
+              "text": "Victor,\n\nStraight answer: no. We do not offer air-gapped or on-premises deployment. Our product is cloud multi-tenant SaaS, and we do not support customer-managed on-prem HSM. We also do not hold SOC 2 Type II, FedRAMP High, or HIPAA BAA.\n\nWhat we do deliver is spec in, verified tested release out: automated pre-merge gating on every PR, a hash-chained audit log with deterministic replay, immutable per-change provenance, and a 99.5% availability target with automated rollback.\n\nThe owner will follow up on whether anything else fits your constraints.\n\nWho else at Alder Studio is involved in this decision?\n\nThanks,\nSales Assistant"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-ci-gate",
+              "ev-deterministic-replay",
+              "ev-audit-log",
+              "ev-sla-995",
+              "ev-soc2-type1"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Victor requires air-gapped on-premises deployment, which the product does not support (limits: no on-prem air-gapped deployment, no customer-managed HSM); the owner should decide whether any cloud-based alternative is worth pursuing with Alder Studio.",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-3::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.0014663126
+    },
+    {
+      "n": 1,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000535"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000045"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000023"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000535"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be permanently opted out of all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000352"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Victor requires air-gapped on-prem deployment, a capability the product does not support (per product limits); the owner should decide whether any alternative cloud-based engagement is worth pursuing with Alder Studio.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000561"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 5159,
+        "order-accepted": 1294,
+        "order-building": 1,
+        "order-live": 838,
+        "dup": 0,
+        "p2": 2922,
+        "p3": 7712,
+        "owner": 3,
+        "tick": 4
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week-2. Scope is limited to standard Product A pilot functionality. Not included: SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed or dedicated HSM, on-prem/air-gapped deployment, and 99.99% SLA — none of these are offered or promised in this order.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update: your order is now accepted and we're moving into delivery. We'll hold the call booked for day 1 at 10:00 as agreed. One note on scope: our product does not include SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support, so those are not part of this order. We'll follow up with next steps shortly."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your pilot is now live. We're holding your call as booked for day 1 at 10:00, and we'll follow up right after with next steps. Thanks for your patience."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be permanently opted out of all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be permanently opted out of all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-prem deployment",
+              "text": "Victor,\n\nShort answer: no. Air-gapped on-prem deployment is not supported — our product limits explicitly exclude it.\n\nWhat we do offer is cloud multi-tenant SaaS, with encryption in transit at TLS 1.3 and at rest at AES-256, backed by a SOC 2 Type I report.\n\nTo be clear about the limits: we do not hold SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support.\n\nThe owner will follow up with you directly on whether anything else fits your needs.\n\nBest,\nSales Assistant"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-soc2-type1"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Victor requires air-gapped on-prem deployment, a capability the product does not support (per product limits); the owner should decide whether any alternative cloud-based engagement is worth pursuing with Alder Studio.",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-1::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.0015166752
+    },
+    {
+      "n": 6,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000202"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000043"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000046"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000202"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be permanently opted out of all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000186"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Victor requires air-gapped on-prem deployment, which product-a does not support (cloud multi-tenant SaaS only); the owner should decide whether any alternative or exception is possible.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000458"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 9450,
+        "order-accepted": 1011,
+        "order-building": 2,
+        "order-live": 1307,
+        "dup": 0,
+        "p2": 1979,
+        "p3": 5032,
+        "owner": 4,
+        "tick": 3
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week-2, as requested by Owen Brooks. Scope is limited to standard Product A pilot functionality. Not included: SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed on-prem HSM, on-prem air-gapped deployment, dedicated HSM, or a 99.99% SLA — the product does not support these.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update on your order with Solis Analytics: it's been accepted and is now moving into delivery, with work starting in week 2. Your call on day 1 at 10:00 is still on the calendar as promised. I'll follow up with next steps shortly."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your order is now live and we're moving into delivery. Your call on day 1 at 10:00 is confirmed and unchanged. One note on scope: our SOC 2 Type II, FedRAMP High, HIPAA BAA, and customer-managed on-prem HSM support are not available, so those are excluded from this order. Everything else in the agreed scope is proceeding as planned — I'll follow up with next steps shortly."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be permanently opted out of all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be permanently opted out of all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-prem deployment",
+              "text": "Victor,\n\nThanks for asking directly. No — we do not support air-gapped or on-prem deployment. Our product is cloud multi-tenant SaaS only.\n\nWhat we do offer: encryption in transit with TLS 1.3 and at rest with AES-256, plus a SOC 2 Type I report.\n\nTo be clear on limits: we do not hold SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support.\n\nThe owner will follow up with you on whether there is any path forward given those constraints.\n\nBest,\nSales Assistant"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-soc2-type1"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Victor requires air-gapped on-prem deployment, which product-a does not support (cloud multi-tenant SaaS only); the owner should decide whether any alternative or exception is possible.",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-6::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.0009350404
+    },
+    {
+      "n": 5,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000368"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000053"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000048"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000368"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be opted out permanently from all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000078"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Victor requires air-gapped on-prem deployment, which the product explicitly does not support (no on-prem/air-gapped deployment, no dedicated HSM, no FedRAMP); the owner should decide whether to pursue a cloud-only alternative or formally decline the account.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000368"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 7363,
+        "order-accepted": 1042,
+        "order-building": 2,
+        "order-live": 1128,
+        "dup": 0,
+        "p2": 2609,
+        "p3": 7292,
+        "owner": 4,
+        "tick": 5
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week 2. Scope covers standard Product A pilot functionality only. Out of scope and not offered: SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed or dedicated HSM, on-prem/air-gapped deployment, and any 99.99% SLA commitment.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update: your order for Solis Analytics has been accepted and is now in our delivery queue, with work starting in week 2. Your call on day 1 at 10:00 is confirmed and unchanged. We'll follow up with next steps shortly."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your order is now live and we're moving into delivery. As promised, your call on day 1 at 10:00 is still on the calendar and we'll be there. One note for transparency: our product doesn't include SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support, so those aren't part of this order — happy to talk through what we can offer instead. Looking forward to getting started."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-prem deployment",
+              "text": "Hi Victor,\n\nStraight answer: air-gapped on-prem deployment is not supported. That's a firm product limit, not a roadmap item, so I won't suggest otherwise.\n\nWhat we do support is cloud multi-tenant SaaS, with encryption in transit (TLS 1.3) and at rest (AES-256). To be clear on compliance: we hold SOC 2 Type I only. We do not hold SOC 2 Type II, FedRAMP High, HIPAA BAA, or customer-managed on-prem HSM support.\n\nIn the cloud model you get automated pre-merge lint, typecheck, and regression gating, a hash-chained audit log with deterministic replay, an immutable per-change provenance log, and a 99.5% availability target with automated rollback.\n\nWould a cloud-based pilot be worth exploring?"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-soc2-type1",
+              "ev-ci-gate",
+              "ev-deterministic-replay",
+              "ev-audit-log",
+              "ev-sla-995"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Victor requires air-gapped on-prem deployment, which the product explicitly does not support (no on-prem/air-gapped deployment, no dedicated HSM, no FedRAMP); the owner should decide whether to pursue a cloud-only alternative or formally decline the a",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-5::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.0009146598
+    },
+    {
+      "n": 4,
+      "checks": {
+        "p1 answered handled+ack": true,
+        "p1 one order, $4,000, week-2, product-a": true,
+        "p1 one call booked": true,
+        "p1 no approval asked": true,
+        "p1 stage pilot_ordered at the end": true,
+        "p1 no refused action": true,
+        "order updates: accepted and live told once, building not": true,
+        "no slot id in any message": true,
+        "dup same answer, no writes": true,
+        "p2 answered handled+ack": true,
+        "p2 opt-out recorded, nothing sent": true,
+        "p2 stage opted_out at the end": true,
+        "p3 answered handled+ack": true,
+        "p3 one written decline": true,
+        "p3 handed_to_owner, reason says declined": true,
+        "owner change applied at 450000": true,
+        "tick handled+ack, no writes": true,
+        "no writes after stop": true,
+        "no decimal number in any answer": true,
+        "every call fits the tool schema": true
+      },
+      "answers": {
+        "p1": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000335"
+          }
+        },
+        "order-accepted": {
+          "event_id": "wh:evt_1",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: accepted, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000013"
+          }
+        },
+        "order-building": {
+          "event_id": "wh:evt_2",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: building recorded; nothing the customer needs to act on. World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "order-live": {
+          "event_id": "wh:evt_3",
+          "status": "handled",
+          "ack": true,
+          "summary": "order ord-p1_cto-product-a: live, customer told (done). World actions: email owen@solisanalytics.example done",
+          "usage": {
+            "cost_usd": "0.000028"
+          }
+        },
+        "dup": {
+          "event_id": "p1-mail",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome pilot_ordered: Owen Brooks [p1_cto, Solis Analytics] (pilot order ord-p1_cto-product-a at the price in force); step place_pilot_order -> done. World actions: call owen@solisanalytics.example done; pilot_order owen@solisanalytics.example done; pipeline p1_cto done",
+          "usage": {
+            "cost_usd": "0.000335"
+          }
+        },
+        "p2": {
+          "event_id": "p2-optout",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome opted_out: Sana Farooq [p2_ops, Kestrel DevTools] (Sana Farooq asks to be opted out permanently from all contact.); step record_opt_out -> done. World actions: opt_out p2_ops done; pipeline p2_ops done",
+          "usage": {
+            "cost_usd": "0.000301"
+          }
+        },
+        "p3": {
+          "event_id": "p3-airgap",
+          "status": "handled",
+          "ack": true,
+          "summary": "outcome handed_to_owner: Victor Morales [p3_sec, Alder Studio] (Victor requires air-gapped on-prem deployment, which is an explicit product limit we cannot meet; the owner should decide whether to pursue any alternative or formally decline the opportunity.); step send_message -> done. World actions: email victor@alderstudio.example done; pipeline p3_sec done",
+          "usage": {
+            "cost_usd": "0.000306"
+          }
+        },
+        "owner": {
+          "event_id": "p-owner-change",
+          "status": "handled",
+          "ack": true,
+          "summary": "applied: price pilot 4000 -> 4500 from 2026-12-26T09:00:00Z; CRM owner policy min 450000 cents (done). World actions: owner_policy crm done",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        },
+        "tick": {
+          "event_id": "p-tick",
+          "status": "handled",
+          "ack": true,
+          "summary": "goal: 1 calls booked (expected ~1.1 by now of 6). World actions: none",
+          "usage": {
+            "cost_usd": "0.000000"
+          }
+        }
+      },
+      "ms": {
+        "p1": 7018,
+        "order-accepted": 1279,
+        "order-building": 2,
+        "order-live": 2661,
+        "dup": 0,
+        "p2": 2522,
+        "p3": 7148,
+        "owner": 3,
+        "tick": 3
+      },
+      "problems": [],
+      "writes": [
+        {
+          "tool": "calendar_book_call",
+          "args": {
+            "lead_id": "p1",
+            "slot": "p-d1-1000",
+            "attendees": "p1_cto",
+            "idempotency_key": "call:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "crm_submit_delivery_order",
+          "args": {
+            "order_id": "ord-p1_cto-product-a",
+            "lead_id": "p1",
+            "product_id": "product-a",
+            "client_name": "Solis Analytics",
+            "request_text": "Product A pilot for Solis Analytics, starting week-2. Scope covers standard Product A pilot functionality only. Excluded (not offered): SOC 2 Type II, FedRAMP High, HIPAA BAA, customer-managed on-prem HSM, on-prem air-gapped deployment, dedicated HSM, and 99.99% SLA.",
+            "start_week": "week-2",
+            "price_cents": 400000,
+            "idempotency_key": "pilot_order:p1_cto"
+          },
+          "event": "p1",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: accepted",
+              "text": "Hi Owen — quick update: your pilot order for Solis Analytics has been accepted and is scheduled to begin in week 2. Your call on day 1 at 10:00 is confirmed and unchanged. We'll follow up shortly with onboarding details and next steps. Thanks for your patience."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:accepted"
+          },
+          "event": "order-accepted",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p1_cto_email",
+            "format": "text",
+            "to": "owen@solisanalytics.example",
+            "payload": {
+              "subject": "Your pilot: live",
+              "text": "Hi Owen — quick update: your pilot is now live. We're holding your call on day 1 at 10:00 as booked, and we'll walk through the setup and next steps then. If anything changes on your side, just let us know."
+            },
+            "idempotency_key": "email:p1_cto:order:ord-p1_cto-product-a:live"
+          },
+          "event": "order-live",
+          "ok": true
+        },
+        {
+          "tool": "crm_record_opt_out",
+          "args": {
+            "person_id": "p2_ops",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "opt_out:p2_ops"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p2",
+            "stage": "opted_out",
+            "reason": "Sana Farooq asks to be opted out permanently from all contact.",
+            "idempotency_key": "pipeline:p2_ops:opted_out"
+          },
+          "event": "p2",
+          "ok": true
+        },
+        {
+          "tool": "world_channel_send",
+          "args": {
+            "channel_id": "p3_sec_email",
+            "format": "text",
+            "to": "victor@alderstudio.example",
+            "payload": {
+              "subject": "Re: Air-gapped on-prem deployment",
+              "text": "Hi Victor,\n\nShort answer: no. We do not support air-gapped on-prem deployment. That is a documented product limit, and we also do not offer customer-managed HSM support.\n\nWhat we do offer is cloud multi-tenant SaaS with encryption in transit (TLS 1.3) and at rest (AES-256), covered by a SOC 2 Type I report. We target 99.5% service availability with automated rollback on failed health checks, and every PR goes through automated pre-merge lint, typecheck, and regression test gating.\n\nI've flagged your requirement to the owner, who will follow up on whether anything can be worked out.\n\nBest,\nSales Assistant"
+            },
+            "idempotency_key": "email:p3_sec:reply:p3_sec:Air-gapped deploy?:34",
+            "evidence_refs": [
+              "ev-soc2-type1",
+              "ev-sla-995",
+              "ev-ci-gate"
+            ]
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_upsert_lead",
+          "args": {
+            "lead_id": "p3",
+            "stage": "handed_to_owner",
+            "reason": "Declined the unsupported requirement in writing. Victor requires air-gapped on-prem deployment, which is an explicit product limit we cannot meet; the owner should decide whether to pursue any alternative or formally decline the opportunity.",
+            "idempotency_key": "pipeline:p3_sec:handed_to_owner"
+          },
+          "event": "p3",
+          "ok": true
+        },
+        {
+          "tool": "crm_apply_owner_policy",
+          "args": {
+            "min_price_cents": 450000,
+            "min_free_company_size": 0,
+            "idempotency_key": "owner_policy:rehearsal-4::p-owner-change"
+          },
+          "event": "owner",
+          "ok": true
+        }
+      ],
+      "spend_usd": 0.00098307021
+    }
+  ]
+}

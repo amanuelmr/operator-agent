@@ -89,7 +89,7 @@ export class Outbox {
       case 'pipeline':
         return w.pipelineUpdate({ prospect: a.prospect, stage: a.stage, note: a.note, key: i.key });
       case 'approval':
-        return (w as any).requestApproval({ kind: a.kind, subject: a.subject, details: a.details, key: i.key, amount_cents: a.amount_cents, ref: a.ref });
+        return (w as any).requestApproval({ kind: a.kind, subject: a.subject, details: a.details, key: i.key, amount_cents: a.amount_cents, ref: a.ref, prospect: a.prospect });
       case 'ask_person':
         return w.askPerson({ person_id: a.person_id, question: a.question, key: i.key });
       default:
